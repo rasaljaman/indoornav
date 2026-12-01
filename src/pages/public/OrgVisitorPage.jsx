@@ -1,6 +1,7 @@
+import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Map, QrCode, Route, Search } from 'lucide-react';
+import { Building2, Check, ChevronRight, DoorOpen, Layers, Map, MapPin, QrCode, Route, Search } from 'lucide-react';
 import CompoundMap from '../../components/map/CompoundMap';
 import VisitorMap from '../../components/map/VisitorMap';
 import QRScanner from '../../components/scanner/QRScanner';
@@ -46,6 +47,7 @@ function VenueView({ slug }) {
   const [anchor, setAnchor] = useState(null),
     [live, setLive] = useState(null),
     [tracking, setTracking] = useState(false);
+  const [searchGroup, setSearchGroup] = useState('All');
   const [stride, setStride] = useState(0.7);
   const tracker = useRef(null);
   useEffect(() => listenNetworkStatus(setOnline), []);
@@ -134,6 +136,9 @@ function VenueView({ slug }) {
     () => (venue ? routeVenue(venue, from, to, stepFree) : null),
     [venue, from, to, stepFree],
   );
+  const routeMetres = route?.floorSegments.length && route.floorSegments.every(s => Number.isFinite(s.metres))
+    ? route.floorSegments.reduce((sum, segment) => sum + segment.metres, 0)
+    : null;
   const [sectionIndex, setSectionIndex] = useState(0);
   const segment =
     route?.floorSegments[sectionIndex]?.floorId === layer
@@ -150,11 +155,12 @@ function VenueView({ slug }) {
     if (!venue || !query.trim()) return EMPTY;
     const words = query.toLowerCase().trim().split(/\s+/);
     return venue.places
+      .filter(p => searchGroup === 'All' || (searchGroup === 'Rooms' ? p.room : searchGroup === 'Buildings' ? p.category === 'Building' : !p.room && p.category !== 'Building'))
       .filter((p) =>
         words.every((w) => (p.name + ' ' + p.category + ' ' + p.detail).toLowerCase().includes(w)),
       )
       .slice(0, 35);
-  }, [venue, query]);
+  }, [venue, query, searchGroup]);
   function openBuilding(id) {
     const f = groundFloor(floors.filter((f) => f.building_id === id));
     if (f) {
@@ -249,18 +255,21 @@ function VenueView({ slug }) {
               type="search"
               placeholder="Room, building, parking, or other place"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); if (!e.target.value.trim()) setSearchGroup('All'); }}
             />
           </label>
           {query.trim() && (
             <div className="atlas-results">
+              <div className="search-groups" aria-label="Destination types">
+                {['All','Rooms','Buildings','Facilities'].map(group => <button type="button" key={group}
+                  aria-pressed={searchGroup === group} onClick={() => setSearchGroup(group)}>{group}</button>)}
+              </div>
               {results.length ? (
                 results.map((p) => (
-                  <button key={p.id} onClick={() => choose(p)}>
-                    {p.name}
-                    <small>
-                      {p.detail} · {p.category}
-                    </small>
+                  <button className="place-result" key={p.id} onClick={() => { choose(p); setSearchGroup('All'); }}>
+                    <span className="symbol">{p.room ? <DoorOpen size={17} /> : p.category === 'Building' ? <Building2 size={17} /> : <MapPin size={17} />}</span>
+                    <span><strong>{p.name}</strong><small>{p.detail} · {p.category}</small></span>
+                    <ChevronRight size={15} />
                   </button>
                 ))
               ) : (
@@ -340,186 +349,201 @@ function VenueView({ slug }) {
           </button>
         )}
       </div>
-      {notice && <p role="status">{notice}</p>}
-      {selected && (
-        <section className="atlas-route">
-          <strong>{selected.name}</strong>
-          <p>
-            {selected.detail || layerName(selected.layer)} · {selected.category || 'Path location'}
-          </p>
-          {selected.nodeId ? (
-            <div className="atlas-row">
-              <button onClick={() => setEndpoint(true)}>Start here</button>
-              <button className="atlas-primary" onClick={() => setEndpoint(false)}>
-                Directions here
-              </button>
-              <button onClick={() => setSelected(null)}>Close</button>
-            </div>
+      <div className="venue-layout">
+        <div className="venue-map">
+          {floorMap ? (
+            <VisitorMap
+              key={floor.id}
+              rooms={floorMap.rooms}
+              walls={floorMap.walls}
+              doors={floorMap.doors}
+              nodes={floorNodes}
+              edges={floorMap.edges}
+              blueprintUrl={floor.blueprint_url}
+              path={segment?.nodeIds || EMPTY}
+              liveLocation={live?.floor_id === layer ? live : null}
+              currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
+              target={
+                selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
+              }
+              onPickRoom={(r) => choose(venue.places.find((p) => p.id === r.id))}
+              onPickPoint={(p) => pin([p.x, p.y])}
+            />
+          ) : compound ? (
+            <CompoundMap
+              key={compound.id}
+              compound={compound}
+              features={features.filter((f) => f.compound_id === compound.id)}
+              selected={selected?.id}
+              route={segment?.nodes}
+              origin={from?.layer === layer ? endpoint(from) : null}
+              destination={
+                selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
+              }
+              onSelect={(f, point) =>
+                isWalkway(f.kind) ? pin(point) : choose(venue.places.find((p) => p.id === f.id))
+              }
+              onBackground={pin}
+            />
           ) : (
-            <p>
-              Walking access has not been mapped for this place.{' '}
-              <button onClick={() => setSelected(null)}>Close</button>
-            </p>
+            <div className="map-awaiting"><Map size={34} /><p>{listedBuildings.length ? 'Select a building to open its floor plan.' : 'The map is being prepared.'}</p></div>
           )}
-        </section>
-      )}
-      {(from || to) && (
-        <section className="atlas-route">
-          <div className="atlas-row">
-            <Route size={18} />
-            <strong>
-              {from?.name || 'Choose a start'} → {to?.name || 'Choose a destination'}
-            </strong>
-            <button
-              onClick={() => {
-                setFrom(null);
-                setTo(null);
-                setSelected(null);
-                setAnchor(null);
-                setLive(null);
-              }}
-            >
-              Clear route
-            </button>
-          </div>
-          <label className="atlas-check">
-            <input
-              type="checkbox"
-              checked={stepFree}
-              onChange={(e) => setStepFree(e.target.checked)}
-            />{' '}
-            Avoid stairs
-          </label>
-          <p role="status">
-            {arrival
-              ? 'You have reached your destination.'
-              : from && to
-                ? route
-                  ? 'Follow the highlighted path.'
-                  : 'No connected walking route is mapped between these places.'
-                : 'Search or tap a place on the map, or scan a QR code for your starting point.'}
-          </p>
-          {route && (
-            <>
+        </div>
+        <div className="venue-sheet">
+          {notice && <p role="status">{notice}</p>}
+          {selected && (
+            <section className="atlas-route">
+              <h2><MapPin size={20} />{selected.name}</h2>
+              <p>
+                {selected.detail || layerName(selected.layer)} · {selected.category || 'Path location'}
+              </p>
+              {selected.nodeId ? (
+                <div className="atlas-row">
+                  <button onClick={() => setEndpoint(true)}>Start here</button>
+                  <button className="atlas-primary" onClick={() => setEndpoint(false)}>
+                    Directions here
+                  </button>
+                  <button onClick={() => setSelected(null)}>Close</button>
+                </div>
+              ) : (
+                <p>
+                  Walking access has not been mapped for this place.{' '}
+                  <button onClick={() => setSelected(null)}>Close</button>
+                </p>
+              )}
+            </section>
+          )}
+          {(from || to) && (
+            <section className="atlas-route">
+              {(arrival || (anchor && !to)) && <div className="location-confirmed"><span><Check size={20} /></span>{arrival ? 'You have arrived' : 'Location found'}</div>}
               <div className="atlas-row">
-                {route.floorSegments.map((s, i) => (
+                <Route size={18} />
+                <strong>
+                  {from?.name || 'Choose a start'} → {to?.name || 'Choose a destination'}
+                </strong>
+                <button
+                  onClick={() => {
+                    setFrom(null);
+                    setTo(null);
+                    setSelected(null);
+                    setAnchor(null);
+                    setLive(null);
+                  }}
+                >
+                  {arrival ? 'Done' : 'Clear route'}
+                </button>
+              </div>
+              {routeMetres !== null && <p className="route-distance"><Route size={16} /><strong>{routeMetres} m</strong> of mapped paths</p>}
+              <label className="atlas-check">
+                <input
+                  type="checkbox"
+                  checked={stepFree}
+                  onChange={(e) => setStepFree(e.target.checked)}
+                />{' '}
+                Avoid stairs
+              </label>
+              <p role="status">
+                {arrival
+                  ? 'You have reached your destination.'
+                  : from && to
+                    ? route
+                      ? 'Follow the highlighted path.'
+                      : 'No connected walking route is mapped between these places.'
+                    : 'Search or tap a place on the map, or scan a QR code for your starting point.'}
+              </p>
+              {route && (
+                <>
+                  <div className="atlas-row">
+                    {route.floorSegments.map((s, i) => (
+                      <button
+                        key={i}
+                        aria-pressed={segment === s}
+                        onClick={() => {
+                          setSectionIndex(i);
+                          setLayer(s.floorId);
+                        }}
+                      >
+                        {i + 1}. {s.floorName}
+                        {s.metres > 0 ? ' · ' + s.metres + ' m' : ''}
+                      </button>
+                    ))}
+                  </div>
+                  {route.connectorsUsed.map((c, i) => (
+                    <small key={i} style={{ display: 'block' }}>
+                      {c.type === 'entrance'
+                        ? 'Pass through the building entrance'
+                        : 'Take the ' + c.type}{' '}
+                      · {c.fromFloorName} → {c.toFloorName}
+                    </small>
+                  ))}
+                </>
+              )}
+            </section>
+          )}
+          {!selected && !from && !to && (
+            <section className="building-picker">
+              <h2>{building ? 'Select a floor' : 'Choose a building'}</h2>
+              {building ? floors.filter(f => f.building_id === building.id).map(f => (
+                <button key={f.id} className="venue-building" aria-pressed={f.id === floor.id} onClick={() => setLayer(f.id)}>
+                  <span className="symbol"><Layers size={18} /></span><strong>{f.name}</strong><small>L{f.level}</small>
+                </button>
+              )) : listedBuildings.length ? listedBuildings.map(b => {
+                const count = floors.filter(f => f.building_id === b.id).length;
+                return <button key={b.id} className="venue-building" onClick={() => openBuilding(b.id)}>
+                  <BuildingThumbnail type={data.org.type} /><span><strong>{b.name}</strong><small>{count} {count === 1 ? 'floor' : 'floors'}</small></span>
+                  <ChevronRight size={16} />
+                </button>;
+              }) : <p>No buildings have been added here yet.</p>}
+            </section>
+          )}
+          {anchor && (
+            <details>
+              <summary>Walking position · {layerName(anchor.floor_id)}</summary>
+              <div className="atlas-inline">
+                {!tracking && (
                   <button
-                    key={i}
-                    aria-pressed={segment === s}
-                    onClick={() => {
-                      setSectionIndex(i);
-                      setLayer(s.floorId);
+                    onClick={async () => {
+                      const p = await PositionTracker.requestPermission();
+                      if (p.granted) {
+                        tracker.current?.start();
+                        setTracking(true);
+                      } else
+                        setNotice(
+                          'Motion permission was declined. Scan a QR sign to update your location.',
+                        );
                     }}
                   >
-                    {i + 1}. {s.floorName}
-                    {s.metres > 0 ? ' · ' + s.metres + ' m' : ''}
+                    Enable motion tracking
                   </button>
-                ))}
+                )}
+                <label>
+                  Step length (m)
+                  <input
+                    type="number"
+                    step=".05"
+                    min=".2"
+                    max="1.5"
+                    value={stride}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (n >= 0.2 && n <= 1.5) setStride(n);
+                    }}
+                  />
+                </label>
+                <small>{live?.stepCount || 0} steps</small>
               </div>
-              {route.connectorsUsed.map((c, i) => (
-                <small key={i} style={{ display: 'block' }}>
-                  {c.type === 'entrance'
-                    ? 'Pass through the building entrance'
-                    : 'Take the ' + c.type}{' '}
-                  · {c.fromFloorName} → {c.toFloorName}
-                </small>
-              ))}
-            </>
+              <details>
+                <summary>Simulate movement</summary>
+                <div className="atlas-row">
+                  <button onClick={() => tracker.current?.simulateTurn(-45)}>Turn left</button>
+                  <button onClick={() => tracker.current?.simulateStep()}>Step forward</button>
+                  <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
+                </div>
+              </details>
+            </details>
           )}
-        </section>
-      )}
-      {floorMap ? (
-        <VisitorMap
-          key={floor.id}
-          rooms={floorMap.rooms}
-          walls={floorMap.walls}
-          doors={floorMap.doors}
-          nodes={floorNodes}
-          edges={floorMap.edges}
-          blueprintUrl={floor.blueprint_url}
-          path={segment?.nodeIds || EMPTY}
-          liveLocation={live?.floor_id === layer ? live : null}
-          currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
-          target={
-            selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
-          }
-          onPickRoom={(r) => choose(venue.places.find((p) => p.id === r.id))}
-          onPickPoint={(p) => pin([p.x, p.y])}
-        />
-      ) : compound ? (
-        <CompoundMap
-          key={compound.id}
-          compound={compound}
-          features={features.filter((f) => f.compound_id === compound.id)}
-          selected={selected?.id}
-          route={segment?.nodes}
-          origin={from?.layer === layer ? endpoint(from) : null}
-          destination={
-            selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
-          }
-          onSelect={(f, point) =>
-            isWalkway(f.kind) ? pin(point) : choose(venue.places.find((p) => p.id === f.id))
-          }
-          onBackground={pin}
-        />
-      ) : (
-        <div className="atlas-card">
-          <h2>{listedBuildings.length ? 'Explore a building' : 'The map is being prepared'}</h2>
-          <div className="atlas-row">
-            {listedBuildings.map((b) => (
-              <button key={b.id} onClick={() => openBuilding(b.id)}>
-                {b.name} →
-              </button>
-            ))}
-          </div>
         </div>
-      )}
-      {anchor && (
-        <details>
-          <summary>Walking position · {layerName(anchor.floor_id)}</summary>
-          <div className="atlas-inline">
-            {!tracking && (
-              <button
-                onClick={async () => {
-                  const p = await PositionTracker.requestPermission();
-                  if (p.granted) {
-                    tracker.current?.start();
-                    setTracking(true);
-                  } else
-                    setNotice(
-                      'Motion permission was declined. Scan a QR sign to update your location.',
-                    );
-                }}
-              >
-                Enable motion tracking
-              </button>
-            )}
-            <label>
-              Step length (m)
-              <input
-                type="number"
-                step=".05"
-                min=".2"
-                max="1.5"
-                value={stride}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (n >= 0.2 && n <= 1.5) setStride(n);
-                }}
-              />
-            </label>
-            <small>{live?.stepCount || 0} steps</small>
-          </div>
-          <details>
-            <summary>Simulate movement</summary>
-            <div className="atlas-row">
-              <button onClick={() => tracker.current?.simulateTurn(-45)}>Turn left</button>
-              <button onClick={() => tracker.current?.simulateStep()}>Step forward</button>
-              <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
-            </div>
-          </details>
-        </details>
-      )}
+      </div>
     </main>
   );
 }

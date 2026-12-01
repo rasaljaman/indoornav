@@ -1,3 +1,4 @@
+import { Menu } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -20,19 +21,23 @@ export default function Navbar() {
     }
   }
 
+  const actions = !loading && (isAuthenticated ? (
+    <>
+      {isSuperAdmin && <Link to="/super-admin" className="nav-link">Super Admin</Link>}
+      {isOrgAdmin && <Link to="/admin" className="nav-link">Dashboard</Link>}
+      <button onClick={handleSignOut} className="btn-secondary">Sign Out</button>
+    </>
+  ) : <Link to="/login" className="btn-secondary">Admin Login</Link>);
+
   return (
     <nav className="site-nav" aria-label="Main navigation">
       <div className="nav-inner">
         <Link to="/" className="brand"><img src="/favicon.svg" alt="" />IndoorNav</Link>
-        <div className="nav-actions">
-          {!loading && (isAuthenticated ? (
-            <>
-              {isSuperAdmin && <Link to="/super-admin" className="nav-link">Super Admin</Link>}
-              {isOrgAdmin && <Link to="/admin" className="nav-link">Dashboard</Link>}
-              <button onClick={handleSignOut} className="btn-secondary">Sign Out</button>
-            </>
-          ) : <Link to="/login" className="btn-secondary">Admin Login</Link>)}
-        </div>
+        <div className="nav-actions desktop-nav">{actions}</div>
+        <details key={location.key} className="mobile-menu">
+          <summary aria-label="Navigation menu"><Menu size={23} /></summary>
+          <div><Link to="/" className="nav-link">Find a building</Link>{actions}</div>
+        </details>
       </div>
     </nav>
   );

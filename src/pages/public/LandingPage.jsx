@@ -1,6 +1,6 @@
-import { ChevronRight, Search } from 'lucide-react';
-import OrganizationIcon from '../../components/ui/OrganizationIcon';
-import { useState, useEffect } from 'react';
+import { Accessibility, ArrowRight, ChevronRight, CirclePlay, Download, Layers, QrCode, Search } from 'lucide-react';
+import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { listDownloadedOrganizations } from '../../lib/offlineCache';
@@ -33,6 +33,7 @@ const FEATURES = [
 ];
 
 export default function LandingPage() {
+  const guide = useRef(null);
   const [organizations, setOrganizations] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingOrgs, setLoadingOrgs] = useState(true);
@@ -69,25 +70,38 @@ export default function LandingPage() {
   return (
     <main className="directory">
       <header className="directory-head">
-        <img className="directory-art" src="/campus-plan.svg" alt="" />
         <div className="directory-intro">
-          <h1>Find your map</h1>
-          <p>Choose your campus, hospital, or mall to find buildings, rooms, and walking directions.</p>
-          <label className="search-box">
-            <Search size={19} aria-hidden="true" />
-            <input type="search" aria-label="Search organizations" placeholder="Search organizations..."
-              value={searchQuery} onChange={event => setSearchQuery(event.target.value)} />
-          </label>
+          <h1>Navigate any<br /><span>indoor space.</span></h1>
+          <p>Find rooms, follow walking routes, and move between floors with confidence.</p>
+          <div className="hero-actions">
+            <a href="#organizations" className="btn-primary">Find a building <ArrowRight size={18} /></a>
+            <button className="btn-secondary" onClick={() => {
+              guide.current.open = true;
+              guide.current.scrollIntoView({ block: 'start' });
+              guide.current.querySelector('summary').focus({ preventScroll: true });
+            }}><CirclePlay size={18} /> How it works</button>
+          </div>
         </div>
+        <img className="directory-art" src="/indoor-guide.webp" alt="Illustrated floor plan with a blue walking route through connected rooms" fetchPriority="high" />
       </header>
+      <ul className="feature-strip" aria-label="Map features">
+        {[[QrCode, 'QR navigation'], [Layers, 'Multi-floor'], [Accessibility, 'Accessible routes'], [Download, 'Offline maps']].map(([Icon,label]) =>
+          <li key={label}><span><Icon size={21} /></span>{label}</li>
+        )}
+      </ul>
       <section id="organizations" aria-labelledby="directory-heading">
-        <h2 id="directory-heading">Organizations</h2>
+        <h2 id="directory-heading">Find an organization</h2>
+        <label className="search-box">
+          <Search size={19} aria-hidden="true" />
+          <input type="search" aria-label="Search organizations" placeholder="Search campus, hospital, mall…"
+            value={searchQuery} onChange={event => setSearchQuery(event.target.value)} />
+        </label>
         <div className="directory-list">
           {loadingOrgs ? (
             <p role="status" className="directory-empty">Loading organizations…</p>
           ) : filteredOrgs.length ? filteredOrgs.map(org => (
             <Link key={org.id} to={`/${org.slug}`} className="directory-row">
-              <OrganizationIcon type={org.type} />
+              <BuildingThumbnail type={org.type} />
               <span><strong>{org.name}</strong><small>{org.type}</small></span>
               <ChevronRight size={18} aria-hidden="true" />
             </Link>
@@ -96,7 +110,7 @@ export default function LandingPage() {
           )}
         </div>
       </section>
-      <details id="features" className="directory-help">
+      <details ref={guide} id="features" className="directory-help">
         <summary>How indoor maps work</summary>
         <ul>{FEATURES.map(feature => <li key={feature.title}><strong>{feature.title}</strong>{feature.description}</li>)}</ul>
       </details>

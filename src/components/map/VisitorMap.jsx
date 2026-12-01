@@ -55,7 +55,7 @@ function getWallSegmentsWithDoors(wall, wallDoors) {
 
 // Google Maps Aesthetic Theme
 const THEME = {
-  background: '#EFE9E1',
+  background: '#e9edf2',
   rooms: {
     washroom: { fill: '#BDE3F4', stroke: '#90C7DF' },
     entrance: { fill: '#F9E5A3', stroke: '#E3C966' },
@@ -73,7 +73,7 @@ const THEME = {
     outlineWidth: 10
   },
   route: {
-    color: '#3B82F6', // Blue route
+    color: '#097aff', // Blue route
     width: 8,
     glow: '#60A5FA',
     glowWidth: 16
@@ -113,24 +113,13 @@ export default function VisitorMap({
   // Radar Pulse State
   const [pulseRadius, setPulseRadius] = useState(12);
 
-  // Resize listener
   useEffect(() => {
-    function handleResize() {
-      if (containerRef.current) {
-        setDimensions({
-          width: containerRef.current.offsetWidth || window.innerWidth,
-          height: containerRef.current.offsetHeight || Math.max(420, window.innerHeight - 260),
-        });
-      } else {
-        setDimensions({
-          width: window.innerWidth,
-          height: Math.max(420, window.innerHeight - 260),
-        });
-      }
-    }
-    window.addEventListener('resize', handleResize);
-    handleResize();
-    return () => window.removeEventListener('resize', handleResize);
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setDimensions({ width, height });
+    });
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
   }, []);
 
   // Load Blueprint Image
@@ -410,7 +399,7 @@ export default function VisitorMap({
   const wedgeRotation = displayPos ? (displayPos.heading - 120) : 0;
 
   return (
-    <div ref={containerRef} className="w-full rounded-xl overflow-hidden border border-border relative" style={{ height: dimensions.height, background: THEME.background }}>
+    <div ref={containerRef} className="visitor-floor-canvas w-full overflow-hidden relative" style={{ background: THEME.background }}>
       <Stage
         ref={stageRef}
         onClick={event=>{if(event.target === event.target.getStage()) onPickPoint?.(event.target.getRelativePointerPosition());}}
@@ -499,6 +488,10 @@ export default function VisitorMap({
                     onTap={()=>onPickRoom?.(room)}
                     fill={room.color || style.fill}
                     stroke={style.stroke}
+                    shadowColor="#41546c"
+                    shadowOpacity={0.18}
+                    shadowBlur={2 / scale}
+                    shadowOffsetY={2 / scale}
                     strokeWidth={2 / scale}
                     closed
                     opacity={0.88}
@@ -545,12 +538,12 @@ export default function VisitorMap({
           </Group>
 
           {/* Active Route Overlay (Shortening behind the user) */}
-          {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#bc5144" stroke="white" strokeWidth={2/scale} listening={false}/>}
+          {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#16a365" stroke="white" strokeWidth={2/scale} listening={false}/>}
           {routePoints.length > 2 && (
             <Group>
               <Line
                 points={routePoints}
-                stroke={isAnimating ? THEME.route.glow : THEME.route.color}
+                stroke={isAnimating ? THEME.route.glow : "#FFFFFF"}
                 strokeWidth={(isAnimating ? THEME.route.glowWidth : THEME.route.width) / scale}
                 lineCap="round"
                 lineJoin="round"
@@ -559,8 +552,8 @@ export default function VisitorMap({
               />
               <Line
                 points={routePoints}
-                stroke="#FFFFFF"
-                strokeWidth={3 / scale}
+                stroke={THEME.route.color}
+                strokeWidth={5 / scale}
                 lineCap="round"
                 lineJoin="round"
                 tension={0}
@@ -578,7 +571,7 @@ export default function VisitorMap({
                       x={node.x}
                       y={node.y - (10 / scale)}
                       radius={6 / scale}
-                      fill="#EF4444"
+                      fill="#147c50"
                       stroke="#FFFFFF"
                       strokeWidth={2 / scale}
                       listening={false}
@@ -588,7 +581,7 @@ export default function VisitorMap({
                       y={node.y + (5 / scale)}
                       text={target?.id===node.id ? "Destination" : "Continue"}
                       fontSize={10 / scale}
-                      fill="#EF4444"
+                      fill="#147c50"
                       fontStyle="bold"
                       listening={false}
                     />

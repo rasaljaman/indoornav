@@ -1,6 +1,7 @@
+import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Building2, Layers, Map, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Plus, QrCode } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase } from '../../lib/offlineCache';
@@ -105,7 +106,7 @@ export default function AdminDashboard() {
     ) || [];
   if (isSuperAdmin && !orgId) return <Navigate to="/super-admin" replace />;
   return (
-    <main className="atlas">
+    <main className="atlas atlas-studio">
       <header className="atlas-head">
         <div>
           <p>{bundle?.org.name || 'IndoorNav'} / Map studio</p>
@@ -117,6 +118,12 @@ export default function AdminDashboard() {
           </Link>
         )}
       </header>
+      {bundle && !building && <div className="studio-metrics">
+        {[[Building2, 'Buildings', bundle.buildings.length], [Layers, 'Floors', bundle.floors.length],
+          [DoorOpen, 'Rooms', bundle.rooms.length], [QrCode, 'QR anchors', bundle.qrPoints.length]].map(([Icon, label, value]) => (
+          <div key={label}><span className="symbol"><Icon size={19} /></span><span><strong>{value}</strong><small>{label}</small></span></div>
+        ))}
+      </div>}
       {error && (
         <div role="alert" className="atlas-alert">
           {error} <button onClick={() => run(refresh)}>Reload</button>
@@ -269,21 +276,19 @@ export default function AdminDashboard() {
               busy={busy}
             />
           )}
-          {unplaced.length > 0 && (
+          {bundle.buildings.length > 0 && (
             <section className="atlas-card">
-              <h2>
-                <Building2 size={19} /> Buildings awaiting placement
-              </h2>
-              <p>
-                Open an existing floor plan here, or draw a building footprint and select its
-                existing building.
-              </p>
-              <div className="atlas-row">
-                {unplaced.map((b) => (
-                  <button key={b.id} onClick={() => selectBuilding(b.id)}>
-                    {b.name} →
-                  </button>
-                ))}
+              <h2><Building2 size={19} /> Buildings</h2>
+              <div className="studio-buildings">
+                {bundle.buildings.map(b => {
+                  const count = bundle.floors.filter(f => f.building_id === b.id).length;
+                  return <button key={b.id} className="venue-building" onClick={() => selectBuilding(b.id)}>
+                    <BuildingThumbnail type={bundle.org.type} />
+                    <span><strong>{b.name}</strong><small>{count} {count === 1 ? 'floor' : 'floors'}
+                      {unplaced.some(place => place.id === b.id) ? ' · Awaiting placement' : ''}</small></span>
+                    <ArrowUpRight size={16} />
+                  </button>;
+                })}
               </div>
             </section>
           )}

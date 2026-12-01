@@ -160,7 +160,7 @@ export default function CompoundMap({
           y="0"
           width={w}
           height={h}
-          fill="#eff1eb"
+          fill="#eff3f0"
           stroke="#b4c1b8"
           strokeWidth={unit * 2}
         />
@@ -178,13 +178,13 @@ export default function CompoundMap({
           const Icon = symbols[f.kind] || MapPin;
           const lineWidth = f.kind === 'road' ? 7 : 2.4;
           return (
-            <g key={f.id} data-feature={f.id} className="atlas-feature">
+            <g key={f.id} data-feature={f.id} data-kind={f.kind} className="atlas-feature">
               <title>{f.name}</title>
               {type.shape === 'area' && (
                 <polygon
                   points={pts.join(' ')}
                   fill={type.color}
-                  stroke={active ? '#0b57d0' : '#809083'}
+                  stroke={active ? '#0665ed' : '#8395a4'}
                   strokeWidth={unit * (active ? 3 : 1.3)}
                   strokeLinejoin="round"
                 />
@@ -249,7 +249,7 @@ export default function CompoundMap({
           <polyline
             points={route.map((n) => [n.x, n.y]).join(' ')}
             fill="none"
-            stroke="#1363c4"
+            stroke="#0879ff"
             strokeWidth={5 * unit}
             strokeLinejoin="round"
             pointerEvents="none"
@@ -263,7 +263,7 @@ export default function CompoundMap({
                 cx={n.x}
                 cy={n.y}
                 r={7 * unit}
-                fill={i ? '#bd5544' : '#2467c5'}
+                fill={i ? '#12a063' : '#0879ff'}
                 stroke="white"
                 strokeWidth={2 * unit}
                 pointerEvents="none"
