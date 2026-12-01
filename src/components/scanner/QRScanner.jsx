@@ -1,11 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { Html5QrcodeScanner, Html5QrcodeScanType } from 'html5-qrcode';
 import { X } from 'lucide-react';
 
 export default function QRScanner({ onScanSuccess, onClose }) {
-  const scannerRef = useRef(null);
-  const [error, setError] = useState('');
-
   useEffect(() => {
     // Initialize Scanner
     const scanner = new Html5QrcodeScanner(
@@ -19,45 +16,42 @@ export default function QRScanner({ onScanSuccess, onClose }) {
       false
     );
 
-    scannerRef.current = scanner;
+    let finished = false;
 
     scanner.render(
       (decodedText) => {
-        // Stop scanning after a successful scan
-        if (scannerRef.current) {
-          scannerRef.current.clear();
-        }
+        if (finished) return;
+        finished = true;
         onScanSuccess(decodedText);
       },
-      (err) => {
+      () => {
         // Ignoring scan errors, as they fire continuously when no QR is in frame
       }
     );
 
     return () => {
-      if (scannerRef.current) {
-        scannerRef.current.clear().catch(e => console.error("Failed to clear scanner", e));
-      }
+      finished = true;
+      scanner.clear().catch(e => console.error("Failed to clear scanner", e));
     };
   }, [onScanSuccess]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center">
+    <div className="fixed inset-0 z-50 bg-slate-900/45 flex flex-col items-center justify-center">
       <button 
         onClick={onClose}
-        className="absolute top-6 right-6 text-white hover:text-gray-300 p-2 bg-white/10 rounded-full"
+        aria-label="Close scanner" className="absolute top-4 right-4 p-2 bg-white rounded-full"
       >
         <X size={24} />
       </button>
 
-      <div className="w-full max-w-md p-4">
-        <h2 className="text-white text-center text-xl font-semibold mb-4">
-          Scan Location Anchor
+      <div className="w-[calc(100%-2rem)] max-w-md max-h-[80dvh] overflow-auto bg-white rounded-2xl p-6 shadow-xl">
+        <h2 className="text-text-primary text-center text-xl font-semibold mb-4">
+          Scan location QR
         </h2>
-        <div className="bg-white rounded-xl overflow-hidden shadow-2xl">
+        <div className="bg-white rounded-xl overflow-hidden border border-border">
           <div id="reader" className="w-full"></div>
         </div>
-        <p className="text-gray-400 text-center mt-6 text-sm">
+        <p className="text-text-secondary text-center mt-6 text-sm">
           Point your camera at an IndoorNav QR code on the wall to locate yourself.
         </p>
       </div>
@@ -65,9 +59,9 @@ export default function QRScanner({ onScanSuccess, onClose }) {
       <style>{`
         #reader { border: none !important; }
         #reader__dashboard_section_csr span { color: #333 !important; }
-        #reader__dashboard_section_swaplink { color: #3B82F6 !important; text-decoration: none; }
+        #reader__dashboard_section_swaplink { color: #0b57d0 !important; text-decoration: none; }
         #reader button {
-          background: #3B82F6;
+          background: #0b57d0;
           color: white;
           border: none;
           padding: 8px 16px;

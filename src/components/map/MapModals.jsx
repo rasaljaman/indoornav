@@ -24,7 +24,7 @@ export function ScaleCalibrationModal({ pixelDistance, onConfirm, onCancel }) {
       <div style={modalStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Ruler size={18} className="text-blue-400" />
+            <Ruler size={18} className="text-blue-700" />
             <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>Calibrate Map Scale</h3>
           </div>
           <button onClick={onCancel} style={closeBtnStyle}>
@@ -33,14 +33,14 @@ export function ScaleCalibrationModal({ pixelDistance, onConfirm, onCancel }) {
         </div>
 
         <form onSubmit={handleSubmit}>
-          <p style={{ fontSize: '0.85rem', color: '#9ca3af', marginBottom: '16px', lineHeight: 1.5 }}>
+          <p style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)', marginBottom: '16px', lineHeight: 1.5 }}>
             You drew a calibration line measuring{' '}
-            <span style={{ color: '#60a5fa', fontWeight: 600 }}>{pixelDistance.toFixed(1)} pixels</span>.
+            <span style={{ color: 'var(--color-accent-blue)', fontWeight: 600 }}>{pixelDistance.toFixed(1)} pixels</span>.
             How many real-world <strong>meters</strong> does this line represent?
           </p>
 
           <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: '#9ca3af', marginBottom: '6px' }}>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginBottom: '6px' }}>
               Real-world distance (meters)
             </label>
             <input
@@ -56,7 +56,7 @@ export function ScaleCalibrationModal({ pixelDistance, onConfirm, onCancel }) {
               placeholder="e.g. 10 or 25.5"
               style={inputStyle}
             />
-            {error && <p style={{ color: '#ef4444', fontSize: '0.75rem', marginTop: '4px' }}>{error}</p>}
+            {error && <p style={{ color: 'var(--color-error)', fontSize: '0.75rem', marginTop: '4px' }}>{error}</p>}
           </div>
 
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
@@ -79,8 +79,20 @@ export function ScaleCalibrationModal({ pixelDistance, onConfirm, onCancel }) {
  * Replaces window.prompt() for entering a blueprint floor plan image URL.
  */
 export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
-  const [url, setUrl] = useState(currentUrl || '');
+  const [url, setUrl] = useState(currentUrl?.startsWith('data:') ? '' : currentUrl || '');
   const [error, setError] = useState('');
+  async function importImage(event) {
+    const file=event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (!['image/png','image/jpeg','image/webp'].includes(file.type)) throw Error('Choose a PNG, JPEG or WebP floor plan.');
+      if (file.size>1024*1024) throw Error('Choose a floor plan under 1 MB for offline storage.');
+      const reader=new FileReader();
+      reader.onerror=()=>setError('The image could not be read.');
+      reader.onload=()=>onConfirm(reader.result);
+      reader.readAsDataURL(file);
+    } catch(err) {setError(err.message);}
+  }
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -96,7 +108,7 @@ export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
       <div style={modalStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ImageIcon size={18} className="text-purple-400" />
+            <ImageIcon size={18} className="text-purple-700" />
             <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>Set Blueprint Plan</h3>
           </div>
           <button onClick={onCancel} style={closeBtnStyle}>
@@ -105,12 +117,15 @@ export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
         </div>
 
         <form onSubmit={handleSubmit}>
-          <p style={{ fontSize: '0.85rem', color: '#9ca3af', marginBottom: '16px', lineHeight: 1.5 }}>
-            Enter a public URL to your architectural floor plan or layout image (PNG/JPG/SVG):
+          <p style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)', marginBottom: '16px', lineHeight: 1.5 }}>
+            Trace an existing plan. Choose an image under 1 MB for offline use or enter a public image URL.
           </p>
 
           <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: '#9ca3af', marginBottom: '6px' }}>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginBottom: '6px' }}>
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={importImage}/>
+            </label>
+            <label style={{display:'block',marginTop:12}}>
               Image URL
             </label>
             <input
@@ -124,7 +139,7 @@ export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
               placeholder="https://example.com/floor1.png"
               style={inputStyle}
             />
-            {error && <p style={{ color: '#ef4444', fontSize: '0.75rem', marginTop: '4px' }}>{error}</p>}
+            {error && <p style={{ color: 'var(--color-error)', fontSize: '0.75rem', marginTop: '4px' }}>{error}</p>}
           </div>
 
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
@@ -132,7 +147,7 @@ export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
               <button
                 type="button"
                 onClick={() => onConfirm(null)}
-                style={{ ...cancelBtnStyle, color: '#ef4444', marginRight: 'auto' }}
+                style={{ ...cancelBtnStyle, color: 'var(--color-error)', marginRight: 'auto' }}
               >
                 Remove Blueprint
               </button>
@@ -154,24 +169,25 @@ export function BlueprintUploadModal({ currentUrl, onConfirm, onCancel }) {
 const overlayStyle = {
   position: 'fixed',
   inset: 0,
-  backgroundColor: 'rgba(0, 0, 0, 0.7)',
-  backdropFilter: 'blur(4px)',
+  backgroundColor: 'rgba(32, 42, 55, 0.42)',
+  padding: '16px',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
   zIndex: 100,
-  animation: 'fadeIn 0.15s ease-out',
 };
 
 const modalStyle = {
   width: '100%',
   maxWidth: '420px',
-  backgroundColor: '#12121a',
-  border: '1px solid rgba(255, 255, 255, 0.12)',
+  maxHeight: '90dvh',
+  overflowY: 'auto',
+  backgroundColor: '#ffffff',
+  border: '1px solid var(--color-border)',
   borderRadius: '16px',
   padding: '24px',
-  boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
-  color: '#f0f0f5',
+  boxShadow: '0 12px 36px #22324729',
+  color: 'var(--color-text-primary)',
 };
 
 const headerStyle = {
@@ -184,7 +200,7 @@ const headerStyle = {
 const closeBtnStyle = {
   background: 'transparent',
   border: 'none',
-  color: '#9ca3af',
+  color: 'var(--color-text-secondary)',
   cursor: 'pointer',
   padding: '4px',
   borderRadius: '6px',
@@ -193,21 +209,20 @@ const closeBtnStyle = {
 const inputStyle = {
   width: '100%',
   padding: '10px 14px',
-  background: 'rgba(255,255,255,0.06)',
-  border: '1px solid rgba(255,255,255,0.15)',
+  background: 'var(--color-bg-tertiary)',
+  border: '1px solid var(--color-border)',
   borderRadius: '8px',
-  color: '#f0f0f5',
+  color: 'var(--color-text-primary)',
   fontSize: '0.9rem',
-  outline: 'none',
   boxSizing: 'border-box',
 };
 
 const cancelBtnStyle = {
   padding: '8px 16px',
-  background: 'rgba(255,255,255,0.06)',
-  border: '1px solid rgba(255,255,255,0.12)',
+  background: 'var(--color-bg-tertiary)',
+  border: '1px solid var(--color-border)',
   borderRadius: '8px',
-  color: '#d1d5db',
+  color: 'var(--color-text-secondary)',
   cursor: 'pointer',
   fontSize: '0.85rem',
   fontWeight: 500,

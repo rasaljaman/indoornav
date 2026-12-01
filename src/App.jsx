@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ui/ProtectedRoute';
 // Pages
 import LandingPage from './pages/public/LandingPage';
 import LoginPage from './pages/public/LoginPage';
+import PasswordResetPage from './pages/public/PasswordResetPage';
 import OrgVisitorPage from './pages/public/OrgVisitorPage';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import MapEditor from './pages/admin/MapEditor';
@@ -21,6 +22,7 @@ export default function App() {
           {/* Public routes (no login required) */}
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/auth/reset" element={<PasswordResetPage />} />
 
           {/* Super Admin routes (protected, super_admin only) */}
           <Route

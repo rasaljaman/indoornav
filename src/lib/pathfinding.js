@@ -1,20 +1,4 @@
 /**
- * Calculates Euclidean distance between two nodes in real-world meters
- */
-function heuristic(nodeA, nodeB, pixelsPerMeter = 1) {
-  if (!nodeA || !nodeB) return 0;
-  // If nodes are on different floors, return 0 for strict A* admissibility
-  if (nodeA.floor_id && nodeB.floor_id && nodeA.floor_id !== nodeB.floor_id) {
-    return 0;
-  }
-  const dx = nodeA.x - nodeB.x;
-  const dy = nodeA.y - nodeB.y;
-  const pixelDist = Math.sqrt(dx * dx + dy * dy);
-  const ppm = pixelsPerMeter > 1 ? pixelsPerMeter : 1;
-  return pixelDist / ppm;
-}
-
-/**
  * Computes the real-world distance between two nodes in meters
  */
 export function computeEdgeDistance(nodeA, nodeB, pixelsPerMeter = 1) {
@@ -27,7 +11,7 @@ export function computeEdgeDistance(nodeA, nodeB, pixelsPerMeter = 1) {
 }
 
 /**
- * Finds the shortest path using A* (supports single-floor and multi-floor graphs)
+ * Finds the shortest path by lowest accumulated walking cost (supports single-floor and multi-floor graphs)
  * @param {string} startId - The ID of the starting node
  * @param {string} endId - The ID of the destination node
  * @param {Array} nodes - Array of node objects: {id, x, y, floor_id, ...}
@@ -87,7 +71,7 @@ export function findShortestPath(startId, endId, nodes, edges, pixelsPerMeter = 
     });
   }
 
-  // A* Initialization
+  // Dijkstra uses the stored distances across independent coordinate systems.
   const openSet = new Set([startId]);
   const closedSet = new Set();
   
@@ -97,16 +81,12 @@ export function findShortestPath(startId, endId, nodes, edges, pixelsPerMeter = 
   nodes.forEach(n => gScore[n.id] = Infinity);
   gScore[startId] = 0;
   
-  const fScore = {};
-  nodes.forEach(n => fScore[n.id] = Infinity);
-  fScore[startId] = heuristic(startNode, endNode, getPpm(startNode.floor_id));
-
   while (openSet.size > 0) {
     let currentId = null;
     let lowestF = Infinity;
     for (const id of openSet) {
-      if (fScore[id] < lowestF) {
-        lowestF = fScore[id];
+      if (gScore[id] < lowestF) {
+        lowestF = gScore[id];
         currentId = id;
       }
     }
@@ -137,10 +117,9 @@ export function findShortestPath(startId, endId, nodes, edges, pixelsPerMeter = 
         continue;
       }
 
-      const neighborNode = nodesMap.get(neighbor.target);
       cameFrom[neighbor.target] = currentId;
       gScore[neighbor.target] = tentativeGScore;
-      fScore[neighbor.target] = gScore[neighbor.target] + heuristic(neighborNode, endNode, getPpm(neighborNode?.floor_id));
+
     }
   }
 
@@ -233,7 +212,7 @@ export function findMultiFloorPath({
         floorId: node.floor_id,
         nodeId: node.id
       });
-    } else if (node.type === 'stairs' || node.type === 'elevator' || node.type === 'ramp') {
+    } else if (node.type === 'stairs' || node.type === 'lift' || node.type === 'elevator' || node.type === 'ramp') {
       steps.push({
         type: 'connector_node',
         action: `Reach ${node.type} access point (${floorInfo.name})`,

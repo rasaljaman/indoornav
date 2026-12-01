@@ -1,3 +1,5 @@
+import { LocateFixed, Plus, Minus } from 'lucide-react';
+import { CATEGORY_COLORS } from '../../lib/theme';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Stage, Layer, Image as KonvaImage, Line, Circle, Group, Text, Wedge } from 'react-konva';
 import { getRoomCenter } from '../../lib/pathfinding';
@@ -88,6 +90,7 @@ export default function VisitorMap({
   currentLocationNodeId = null,
   liveLocation = null, // { x, y, heading }
   path = [],
+  onPickRoom, onPickPoint, target,
 }) {
   const stageRef = useRef(null);
   const containerRef = useRef(null);
@@ -159,7 +162,7 @@ export default function VisitorMap({
       }
     }
 
-    if (!target) return;
+    if (!target) { displayPosRef.current=null; setDisplayPos(null); return; }
 
     // Instant snap for the very first reading
     if (!displayPosRef.current) {
@@ -282,29 +285,16 @@ export default function VisitorMap({
     });
   }, [rooms, nodes, walls, image, dimensions]);
 
-  // Center or fit map initially and on floor/route updates
+  const nodeIndex=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
   useEffect(() => {
-    if (rooms.length === 0 && nodes.length === 0 && walls.length === 0 && !image) return;
-
-    // If an active route path is present, focus on route start
-    if (path && path.length > 0) {
-      const nodesMap = new Map(nodes.map((n) => [n.id, n]));
-      const startNode = nodesMap.get(path[0]);
-      if (startNode) {
-        const defaultScale = 1.4;
-        setScale(defaultScale);
-        setPosition({
-          x: dimensions.width / 2 - startNode.x * defaultScale,
-          y: dimensions.height / 2 - startNode.y * defaultScale,
-        });
-        return;
-      }
-    }
-
-    // Default: Fit all floor content into view
-    fitToContent();
-  }, [rooms, nodes, walls, image, path, fitToContent]);
-
+    const points=path.map(id=>nodeIndex.get(id)).filter(Boolean);
+    if(points.length < 2) { fitToContent(); return; }
+    const xs=points.map(n=>n.x), ys=points.map(n=>n.y);
+    const left=Math.min(...xs), top=Math.min(...ys), right=Math.max(...xs), bottom=Math.max(...ys);
+    const scale=Math.min(4,(dimensions.width-72)/Math.max(1,right-left),(dimensions.height-72)/Math.max(1,bottom-top));
+    setScale(scale);
+    setPosition({x:dimensions.width/2-(left+right)/2*scale,y:dimensions.height/2-(top+bottom)/2*scale});
+  }, [path,nodeIndex,dimensions,fitToContent]);
   // Recenter helper: focus on live user location or re-fit content
   const handleRecenter = useCallback(() => {
     const target =
@@ -420,9 +410,11 @@ export default function VisitorMap({
   const wedgeRotation = displayPos ? (displayPos.heading - 120) : 0;
 
   return (
-    <div ref={containerRef} className="w-full rounded-2xl overflow-hidden shadow-2xl border border-white/10 relative" style={{ height: dimensions.height, background: THEME.background }}>
+    <div ref={containerRef} className="w-full rounded-xl overflow-hidden border border-border relative" style={{ height: dimensions.height, background: THEME.background }}>
       <Stage
         ref={stageRef}
+        onClick={event=>{if(event.target === event.target.getStage()) onPickPoint?.(event.target.getRelativePointerPosition());}}
+        onTap={event=>{if(event.target === event.target.getStage()) onPickPoint?.(event.target.getRelativePointerPosition());}}
         width={dimensions.width}
         height={dimensions.height}
         scaleX={scale}
@@ -439,7 +431,7 @@ export default function VisitorMap({
           {/* Blueprint Image */}
           {image && (
             <KonvaImage
-              image={image}
+              listening={false} image={image}
               opacity={0.8}
             />
           )}
@@ -492,7 +484,7 @@ export default function VisitorMap({
                 return getArea(b) - getArea(a);
               })
               .map((room) => {
-                const style = THEME.rooms[room.category] || THEME.rooms.other;
+                const style = THEME.rooms[room.category] || {fill:CATEGORY_COLORS[room.category] || THEME.rooms.other.fill,stroke:"#9da99b"};
                 const pts = room.shape_data
                   ? typeof room.shape_data[0] === 'number'
                     ? room.shape_data
@@ -503,6 +495,8 @@ export default function VisitorMap({
                   <Line
                     key={`room-poly-${room.id}`}
                     points={pts}
+                    onClick={()=>onPickRoom?.(room)}
+                    onTap={()=>onPickRoom?.(room)}
                     fill={room.color || style.fill}
                     stroke={style.stroke}
                     strokeWidth={2 / scale}
@@ -514,6 +508,10 @@ export default function VisitorMap({
               })}
           </Group>
 
+          <Group listening={false}>{edges.map(edge=>{
+            const a=nodeIndex.get(edge.from_node), b=nodeIndex.get(edge.to_node);
+            return a && b && <Line key={edge.id} points={[a.x,a.y,b.x,b.y]} stroke="#7c958d" opacity={0.62} strokeWidth={2/scale} dash={[4/scale,4/scale]} />;
+          })}</Group>
           {/* Rooms - Pass 2: Labels (rendered in dedicated group above all room polygons for maximum contrast) */}
           <Group id="room-labels">
             {rooms.map((room) => {
@@ -547,6 +545,7 @@ export default function VisitorMap({
           </Group>
 
           {/* Active Route Overlay (Shortening behind the user) */}
+          {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#bc5144" stroke="white" strokeWidth={2/scale} listening={false}/>}
           {routePoints.length > 2 && (
             <Group>
               <Line
@@ -587,7 +586,7 @@ export default function VisitorMap({
                     <Text
                       x={node.x - (15 / scale)}
                       y={node.y + (5 / scale)}
-                      text="Destination"
+                      text={target?.id===node.id ? "Destination" : "Continue"}
                       fontSize={10 / scale}
                       fill="#EF4444"
                       fontStyle="bold"
@@ -649,7 +648,7 @@ export default function VisitorMap({
               <Text
                 x={displayPos.x - (14 / scale)}
                 y={displayPos.y + (10 / scale)}
-                text="You"
+                text={liveLocation ? "You" : "Start"}
                 fontSize={10 / scale}
                 fill="#1D4ED8"
                 fontStyle="bold"
@@ -662,24 +661,24 @@ export default function VisitorMap({
       </Stage>
       
       {/* Overlay UI Controls */}
-      <div className="absolute bottom-4 right-4 flex flex-col gap-2 z-10">
+      <div className="atlas-zoom z-10">
         <button 
           onClick={handleRecenter}
           title="Recenter Map"
-          className="bg-white text-blue-600 w-10 h-10 rounded-xl shadow-lg flex items-center justify-center font-bold text-lg hover:bg-gray-50 active:scale-95 transition-transform"
+          aria-label="Recenter map"
         >
-          📍
+          <LocateFixed size={18} />
         </button>
         <button 
           onClick={() => setScale(s => Math.min(s * 1.4, 5))}
           title="Zoom In"
-          className="bg-white text-gray-800 w-10 h-10 rounded-xl shadow-lg font-bold text-xl hover:bg-gray-50 active:scale-95 transition-transform"
-        >+</button>
+          aria-label="Zoom in"
+        ><Plus size={18} /></button>
         <button 
           onClick={() => setScale(s => Math.max(s / 1.4, 0.2))}
           title="Zoom Out"
-          className="bg-white text-gray-800 w-10 h-10 rounded-xl shadow-lg font-bold text-xl hover:bg-gray-50 active:scale-95 transition-transform"
-        >-</button>
+          aria-label="Zoom out"
+        ><Minus size={18} /></button>
       </div>
     </div>
   );

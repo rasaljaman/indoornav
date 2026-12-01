@@ -5,6 +5,10 @@
  */
 
 export const CATEGORY_COLORS = {
+  room:'#dad5c7', hall:'#dfc5a3', classroom:'#e8d8a5', auditorium:'#dbc1af',
+  shop:'#eccba9', gym:'#b3d3af', cafeteria:'#e4c4a1', library:'#c0cbdc',
+  reception:'#d1c0d4', clinic:'#b3d7cf', storage:'#d2cec3', corridor:'#efe7d9',
+  ramp:'#cbc4db', exit:'#bbd8c3', meeting:'#d7c8dd',
   lab: '#3B82F6',        // blue
   office: '#6B7280',     // grey
   washroom: '#06B6D4',   // cyan
@@ -29,6 +33,9 @@ export function getRoomColor(room) {
  * Category display labels for the map legend.
  */
 export const CATEGORY_LABELS = {
+  room:'Room', hall:'Hall', classroom:'Classroom', auditorium:'Auditorium', shop:'Shop',
+  gym:'Gym', cafeteria:'Cafeteria', library:'Library', reception:'Reception', clinic:'Clinic',
+  storage:'Storage', corridor:'Corridor', ramp:'Ramp', exit:'Exit', meeting:'Meeting room',
   lab: 'Lab',
   office: 'Office',
   washroom: 'Washroom',

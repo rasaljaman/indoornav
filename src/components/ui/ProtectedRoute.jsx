@@ -29,7 +29,8 @@ export default function ProtectedRoute({ requiredRole, children }) {
     return <Navigate to="/login" replace />;
   }
 
-  if (requiredRole && profile?.role !== requiredRole) {
+  const canManageOrganization = requiredRole === 'org_admin' && profile?.role === 'super_admin';
+  if (requiredRole && profile?.role !== requiredRole && !canManageOrganization) {
     // Redirect to appropriate dashboard based on actual role
     if (profile?.role === 'super_admin') {
       return <Navigate to="/super-admin" replace />;

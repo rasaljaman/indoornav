@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, Footprints, ArrowRight, X } from 'lucide-react';
+import { ArrowLeft, DoorOpen, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, Footprints, ArrowRight, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { fetchAllOrgDataFromSupabase, getFloorDataFromOrgData } from '../../lib/offlineCache';
 import MapToolbar from '../../components/map/MapToolbar';
 import CanvasManager from '../../components/map/CanvasManager';
 import ElementPropertiesPanel from '../../components/map/ElementPropertiesPanel';
@@ -26,7 +27,13 @@ const INITIAL_STATE = {
 };
 
 export default function MapEditor() {
+  const { floorId } = useParams();
+  return <FloorEditor key={floorId} />;
+}
+
+function FloorEditor() {
   const { buildingId, floorId } = useParams();
+  const [loadError,setLoadError] = useState('');
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
@@ -35,10 +42,12 @@ export default function MapEditor() {
 
   // Tools & View state
   const [currentTool, setCurrentTool] = useState('select');
+  const [roomType,setRoomType]=useState('room');
   const [nodeType, setNodeType] = useState('junction');
   const [floorData, setFloorData] = useState(null);
   const [blueprintUrl, setBlueprintUrl] = useState(null);
   const [orgSlug, setOrgSlug] = useState(null);
+  const [floorOrg,setFloorOrg] = useState(null);
 
   // Grid & Snap state
   const [gridVisible, setGridVisible] = useState(true);
@@ -98,7 +107,7 @@ export default function MapEditor() {
     redo,
     canUndo,
     canRedo,
-    historyLength,
+
   } = useMapHistory(INITIAL_STATE);
 
   const {
@@ -108,164 +117,52 @@ export default function MapEditor() {
     qrPoints = [],
     walls = [],
     doors = [],
-    deletedRoomIds = [],
-    deletedNodeIds = [],
-    deletedEdgeIds = [],
-    deletedWallIds = [],
-    deletedDoorIds = [],
   } = state;
 
   // Track unsaved changes
-  const [savedHistoryMarker, setSavedHistoryMarker] = useState(0);
-  const hasUnsavedChanges = historyLength !== savedHistoryMarker;
-
+  const [savedState,setSavedState] = useState(null);
+  const hasUnsavedChanges = savedState && (state !== savedState || blueprintUrl !== (floorData?.blueprint_url || null));
+  const leaveFloor = path => {
+    if (!saving && (!hasUnsavedChanges || window.confirm('Leave this floor and discard unsaved edits?'))) navigate(path);
+  };
   // Unified Selection State: { type: 'room' | 'node' | 'edge' | null, id: string | null, ids: Set }
   const [selection, setSelection] = useState({ type: null, id: null, ids: new Set() });
   const [liveReshapingRoom, setLiveReshapingRoom] = useState(null);
   const handleSaveRef = useRef(null);
 
-  // Load Floor & Map Data from Supabase
   useEffect(() => {
-    async function loadFloorData() {
-      if (!floorId) return;
-      try {
-        setLoading(true);
-
-        // 1. Load Floor info
-        const { data: floor, error: floorErr } = await supabase
-          .from('floors')
-          .select('*')
-          .eq('id', floorId)
-          .single();
-        if (floorErr) throw floorErr;
-        setFloorData(floor);
-
-        // 2. Load all floors for this building (for floor switcher dropdown)
-        const { data: floorsData } = await supabase
-          .from('floors')
-          .select('id, name, level')
-          .eq('building_id', floor.building_id || buildingId)
-          .order('level');
-        setAllFloors(floorsData || []);
-
-        // 3. Load Rooms
-        const { data: roomsData } = await supabase
-          .from('rooms')
-          .select('*')
-          .eq('floor_id', floorId);
-
-        // 4. Load Nodes
-        const { data: nodesData } = await supabase
-          .from('nodes')
-          .select('*')
-          .eq('floor_id', floorId);
-
-        // 5. Load Edges & QR Points
-        let edgesData = [];
-        let qrData = [];
-        if (nodesData && nodesData.length > 0) {
-          const nodeIds = nodesData.map((n) => n.id);
-
-          const { data: ed } = await supabase
-            .from('edges')
-            .select('*')
-            .in('from_node', nodeIds);
-          if (ed) edgesData = ed;
-
-          const { data: qd } = await supabase
-            .from('qr_points')
-            .select('*')
-            .in('node_id', nodeIds);
-          if (qd) qrData = qd;
-        }
-
-        // 6. Load Walls & Doors
-        const { data: wallsData } = await supabase
-          .from('walls')
-          .select('*')
-          .eq('floor_id', floorId);
-
-        let doorsData = [];
-        if (wallsData && wallsData.length > 0) {
-          const wallIds = wallsData.map((w) => w.id);
-          const { data: dd } = await supabase
-            .from('doors')
-            .select('*')
-            .in('wall_id', wallIds);
-          if (dd) doorsData = dd;
-        }
-
-        // 6b. Load Floor Connectors and all building nodes
-        const { data: fcData } = await supabase
-          .from('floor_connectors')
-          .select('*');
-        setFloorConnectors(fcData || []);
-
-        if (floorsData && floorsData.length > 0) {
-          const allFloorIds = floorsData.map((f) => f.id);
-          const { data: bldgNodes } = await supabase
-            .from('nodes')
-            .select('id, floor_id, type, x, y, label')
-            .in('floor_id', allFloorIds);
-          setAllBuildingNodes(bldgNodes || []);
-
-          const { data: bldgRooms } = await supabase
-            .from('rooms')
-            .select('id, floor_id, name, shape_data, category')
-            .in('floor_id', allFloorIds);
-          setAllBuildingRooms(bldgRooms || []);
-
-          if (bldgNodes && bldgNodes.length > 0) {
-            const bNodeIds = bldgNodes.map((n) => n.id);
-            const { data: bldgEdges } = await supabase
-              .from('edges')
-              .select('*')
-              .in('from_node', bNodeIds);
-            setAllBuildingEdges(bldgEdges || []);
-          }
-        }
-
-        // 7. Load Org Slug
-        const { data: bldg } = await supabase
-          .from('buildings')
-          .select('org_id')
-          .eq('id', floor.building_id || buildingId)
-          .single();
-        if (bldg) {
-          const { data: org } = await supabase
-            .from('organizations')
-            .select('slug')
-            .eq('id', bldg.org_id)
-            .single();
-          if (org) setOrgSlug(org.slug);
-        }
-
-        // Initialize history stack with loaded state
-        resetHistory({
-          rooms: roomsData || [],
-          nodes: nodesData || [],
-          edges: edgesData || [],
-          qrPoints: qrData || [],
-          walls: wallsData || [],
-          doors: doorsData || [],
-          deletedRoomIds: [],
-          deletedNodeIds: [],
-          deletedEdgeIds: [],
-          deletedWallIds: [],
-          deletedDoorIds: [],
-        });
-        setSavedHistoryMarker(0);
-      } catch (err) {
-        console.error('Failed to load floor data:', err);
-      } finally {
-        setLoading(false);
-      }
+    let active = true;
+    async function load() {
+      const { data: building } = await supabase.from('buildings').select('org_id').eq('id',buildingId).single().throwOnError();
+      const { data: org } = await supabase.from('organizations').select('slug').eq('id',building.org_id).single().throwOnError();
+      const bundle = await fetchAllOrgDataFromSupabase(org.slug,supabase);
+      if (!active) return;
+      const fl = getFloorDataFromOrgData(bundle,floorId);
+      if (fl.floor?.building_id !== buildingId) throw Error('This floor does not belong to the selected building.');
+      const levels=bundle.floors.filter(f=>f.building_id===buildingId);
+      const levelIds=new Set(levels.map(f=>f.id));
+      const buildingNodes=bundle.nodes.filter(n=>levelIds.has(n.floor_id));
+      const nodeIds=new Set(buildingNodes.map(n=>n.id));
+      const ownNodes=new Set(fl.nodes.map(n=>n.id));
+      const loaded={...INITIAL_STATE,rooms:fl.rooms,nodes:fl.nodes,edges:fl.edges,walls:fl.walls,doors:fl.doors,qrPoints:bundle.qrPoints.filter(q=>ownNodes.has(q.node_id))};
+      setFloorData(fl.floor);setBlueprintUrl(fl.floor.blueprint_url || null);
+      setAllFloors(levels);setAllBuildingNodes(buildingNodes);
+      setAllBuildingRooms(bundle.rooms.filter(r=>levelIds.has(r.floor_id)));
+      setAllBuildingEdges(bundle.edges.filter(e=>nodeIds.has(e.from_node) && nodeIds.has(e.to_node)));
+      setFloorConnectors(bundle.floorConnectors.filter(c=>nodeIds.has(c.node_a) && nodeIds.has(c.node_b)));
+      setFloorOrg(building.org_id);setOrgSlug(org.slug);
+      resetHistory(loaded);setSavedState(loaded);
     }
-
-    setSelection({ type: null, id: null, ids: new Set() });
-    loadFloorData();
+    load().catch(err=>{if(active)setLoadError(err.message);}).finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
   }, [floorId, buildingId, resetHistory]);
 
+  useEffect(()=>{
+    if(!hasUnsavedChanges)return;
+    const warn=event=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[hasUnsavedChanges]);
   // Pixels per meter calculation
   const pixelsPerMeter = useMemo(() => {
     if (!floorData || !floorData.real_width_m || floorData.real_width_m <= 0) {
@@ -617,7 +514,7 @@ export default function MapEditor() {
       await supabase
         .from('floors')
         .update({ real_width_m: realWidth, real_height_m: realHeight })
-        .eq('id', floorId);
+        .eq('id', floorId).throwOnError();
 
       setFloorData((prev) => ({ ...prev, real_width_m: realWidth, real_height_m: realHeight }));
 
@@ -633,7 +530,7 @@ export default function MapEditor() {
         return { ...prev, edges: updatedEdges };
       }, 'Recalibrate edge weights to new scale');
     } catch (err) {
-      console.error('Error saving scale calibration:', err);
+      alert('Could not save scale: '+err.message);
     } finally {
       setCalibrationPts(null);
       setCurrentTool('select');
@@ -643,6 +540,7 @@ export default function MapEditor() {
   // Multi-Floor Connector Handlers
   const handleCreateConnector = async (nodeAId, nodeBId, type = 'stairs', weight = 30) => {
     try {
+      if (!savedState?.nodes.some(n => n.id === nodeAId)) throw Error('Save the new waypoint before linking floors.');
       const { data: newConn, error } = await supabase
         .from('floor_connectors')
         .insert([{ node_a: nodeAId, node_b: nodeBId, type, weight: parseFloat(weight) || 30 }])
@@ -679,7 +577,7 @@ export default function MapEditor() {
       const room = allBuildingRooms.find((r) => r.id === s.id);
       const flNodes = allBuildingNodes.filter((n) => n.floor_id === (s.floorId || floorId));
       const closest = findClosestNodeToRoom(room, flNodes);
-      startNodeId = closest?.id;
+      startNodeId = room?.access_node_id || closest?.id;
     }
 
     let endNodeId = e.id;
@@ -687,7 +585,7 @@ export default function MapEditor() {
       const room = allBuildingRooms.find((r) => r.id === e.id);
       const flNodes = allBuildingNodes.filter((n) => n.floor_id === (e.floorId || floorId));
       const closest = findClosestNodeToRoom(room, flNodes);
-      endNodeId = closest?.id;
+      endNodeId = room?.access_node_id || closest?.id;
     }
 
     if (!startNodeId || !endNodeId) {
@@ -719,156 +617,51 @@ export default function MapEditor() {
   };
 
   // QR Code Assignment / Removal
-  const handleToggleQr = async (nodeId) => {
-    if (!orgSlug) {
-      alert('Organization slug is still loading. Please wait a moment.');
-      return;
-    }
 
-    const existing = qrPoints.find((q) => q.node_id === nodeId);
-    if (existing) {
-      try {
-        await supabase.from('qr_points').delete().eq('id', existing.id);
-        pushState((prev) => ({
-          ...prev,
-          qrPoints: prev.qrPoints.filter((q) => q.id !== existing.id),
-        }), 'Remove QR Code');
-      } catch (err) {
-        console.error('Failed to remove QR point:', err);
-      }
-      return;
-    }
+  function handleToggleQr(nodeId) {
+    if (!orgSlug) return;
+    pushState(prev => {
+      const exists = prev.qrPoints.some(q => q.node_id === nodeId);
+      const next = exists ? prev.qrPoints.filter(q => q.node_id !== nodeId) : [...prev.qrPoints, {
+        id: crypto.randomUUID(), node_id: nodeId, qr_code_value: window.location.origin + '/' + orgSlug + '?loc=' + nodeId
+      }];
+      return { ...prev, qrPoints: next };
+    }, 'Change QR anchor');
+  }
 
-    const baseUrl = window.location.origin;
-    const qrValue = `${baseUrl}/${orgSlug}?loc=${nodeId}`;
-
-    try {
-      const { data: newQr, error } = await supabase
-        .from('qr_points')
-        .insert([{ node_id: nodeId, qr_code_value: qrValue }])
-        .select()
-        .single();
-
-      if (error) throw error;
-      pushState((prev) => ({
-        ...prev,
-        qrPoints: [...prev.qrPoints, newQr],
-      }), 'Assign QR Code');
-    } catch (err) {
-      console.error('Failed to assign QR:', err);
-      alert('Failed to assign QR: ' + err.message);
-    }
-  };
-
-  // Save Map to Supabase
-  const handleSave = async () => {
+  async function handleSave() {
+    if (saving || !savedState) return;
     setSaving(true);
     setSaveSuccessNotice(false);
-
     try {
-      // 1. Delete removed items in foreign-key safe order
-      if (deletedDoorIds.length > 0) {
-        await supabase.from('doors').delete().in('id', deletedDoorIds);
+      const edgeRows = edges.map(edge => {
+        const a = nodes.find(n => n.id === edge.from_node), b = nodes.find(n => n.id === edge.to_node);
+        if (!a || !b) throw Error('A corridor has a missing endpoint.');
+        return { ...edge, weight: Math.hypot(b.x-a.x,b.y-a.y)/pixelsPerMeter };
+      });
+      const roomRows = rooms.map(r => ({...r,access_node_id:nodes.some(n=>n.id===r.access_node_id)?r.access_node_id:null}));
+      const map = {rooms:roomRows, nodes, edges:edgeRows, walls, doors, qrPoints, blueprint:blueprintUrl};
+      const removed = {};
+      for (const key of ['rooms','nodes','edges','walls','doors','qrPoints']) {
+        const ids = new Set(map[key].map(row => row.id));
+        removed[key] = savedState[key].filter(row => !ids.has(row.id)).map(row => row.id);
       }
-      if (deletedWallIds.length > 0) {
-        await supabase.from('doors').delete().in('wall_id', deletedWallIds);
-        await supabase.from('walls').delete().in('id', deletedWallIds);
-      }
-      if (deletedEdgeIds.length > 0) {
-        await supabase.from('edges').delete().in('id', deletedEdgeIds);
-      }
-      if (deletedRoomIds.length > 0) {
-        await supabase.from('rooms').delete().in('id', deletedRoomIds);
-      }
-      if (deletedNodeIds.length > 0) {
-        await supabase.from('qr_points').delete().in('node_id', deletedNodeIds);
-        await supabase.from('edges').delete().in('from_node', deletedNodeIds);
-        await supabase.from('edges').delete().in('to_node', deletedNodeIds);
-        await supabase.from('nodes').delete().in('id', deletedNodeIds);
-      }
-
-      // 2. Upsert Walls
-      if (walls.length > 0) {
-        const wallsToSave = walls.map((w) => ({
-          id: w.id,
-          floor_id: floorId,
-          x1: w.x1,
-          y1: w.y1,
-          x2: w.x2,
-          y2: w.y2,
-          thickness: w.thickness || 12,
-        }));
-        const { error: wErr } = await supabase.from('walls').upsert(wallsToSave);
-        if (wErr) throw wErr;
-      }
-
-      // 3. Upsert Doors
-      if (doors.length > 0) {
-        const doorsToSave = doors.map((d) => ({
-          id: d.id,
-          wall_id: d.wall_id,
-          position_along_wall: d.position_along_wall,
-          width: d.width || 40,
-          swing_direction: d.swing_direction || 'right_in',
-        }));
-        const { error: dErr } = await supabase.from('doors').upsert(doorsToSave);
-        if (dErr) throw dErr;
-      }
-
-      // 4. Upsert Rooms
-      if (rooms.length > 0) {
-        const roomsToSave = rooms.map((r) => ({ ...r, floor_id: floorId }));
-        const { error: rErr } = await supabase.from('rooms').upsert(roomsToSave);
-        if (rErr) throw rErr;
-      }
-
-      // 5. Upsert Nodes
-      if (nodes.length > 0) {
-        const nodesToSave = nodes.map((n) => ({ ...n, floor_id: floorId }));
-        const { error: nErr } = await supabase.from('nodes').upsert(nodesToSave);
-        if (nErr) throw nErr;
-      }
-
-      // 6. Compute accurate edge weights and upsert Edges
-      if (edges.length > 0) {
-        const edgesToSave = edges.map((edge) => {
-          const n1 = nodes.find((n) => n.id === edge.from_node);
-          const n2 = nodes.find((n) => n.id === edge.to_node);
-          let weight = 1;
-          if (n1 && n2) {
-            const dx = n2.x - n1.x;
-            const dy = n2.y - n1.y;
-            const pixelDist = Math.hypot(dx, dy);
-            weight = pixelsPerMeter > 0 ? pixelDist / pixelsPerMeter : pixelDist;
-          }
-          return { ...edge, weight };
-        });
-        const { error: eErr } = await supabase.from('edges').upsert(edgesToSave);
-        if (eErr) throw eErr;
-      }
-
-      // 7. Clear deletion queues in state and record saved history marker
-      pushState((prev) => ({
-        ...prev,
-        deletedRoomIds: [],
-        deletedNodeIds: [],
-        deletedEdgeIds: [],
-        deletedWallIds: [],
-        deletedDoorIds: [],
-      }), 'Save map');
-      setSavedHistoryMarker(historyLength + 1);
-
-      // Show success feedback
+      const {data:revision} = await supabase.rpc('save_floor_plan',{p_floor:floorId,p_revision:floorData.map_revision,p_map:map,p_removed:removed}).throwOnError();
+      setFloorData(prev=>({...prev, map_revision:revision, blueprint_url:blueprintUrl}));
+      const next = {...INITIAL_STATE,...map};
+      resetHistory(next);setSavedState(next);
+      setAllBuildingNodes(prev=>[...prev.filter(n=>n.floor_id!==floorId),...nodes.map(n=>({...n,floor_id:floorId}))]);
+      setAllBuildingRooms(prev=>[...prev.filter(r=>r.floor_id!==floorId),...roomRows.map(r=>({...r,floor_id:floorId}))]);
+      const oldIds=new Set(savedState.nodes.map(n=>n.id));
+      setAllBuildingEdges(prev=>[...prev.filter(e=>!oldIds.has(e.from_node)),...edgeRows]);
       setSaveSuccessNotice(true);
-      setTimeout(() => setSaveSuccessNotice(false), 3500);
-    } catch (err) {
-      console.error('Save failed:', err);
-      alert('Failed to save map: ' + (err.message || 'Unknown error'));
+      setTimeout(()=>setSaveSuccessNotice(false),3500);
+    } catch(err) {
+      alert('Failed to save floor: '+err.message);
     } finally {
       setSaving(false);
     }
-  };
-
+  }
   // Commit Walk-to-Draw path capture: creates new nodes & weighted edges and pushes to history
   const handleCommitWalkPath = ({
     waypoints = [],
@@ -957,25 +750,26 @@ export default function MapEditor() {
 
   handleSaveRef.current = handleSave;
 
+  if (loadError) return <main className="atlas"><h1>Floor unavailable</h1><p role="alert">{loadError}</p><button onClick={()=>navigate('/admin')}>Back to maps</button></main>;
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center text-white">
+      <div className="min-h-screen bg-white flex items-center justify-center text-text-primary">
         <Loader2 className="animate-spin mr-2 text-blue-500" />
-        <span className="text-gray-300">Loading Map Editor...</span>
+        <span className="text-text-secondary">Loading Map Editor...</span>
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#0a0a0f] text-white">
+    <div className="floor-studio fixed inset-0 overflow-hidden bg-white text-text-primary" inert={saving || undefined}>
       {/* Top Navbar overlay */}
-      <div className="absolute top-0 left-0 right-0 w-full h-16 bg-gradient-to-b from-black/85 via-black/50 to-transparent flex items-center justify-between px-6 z-20 pointer-events-none">
+      <div className="floor-header absolute top-0 left-0 right-0 w-full h-16 bg-white border-b border-border flex items-center justify-between px-6 z-20 pointer-events-none">
         <button
-          onClick={() => navigate('/admin')}
-          className="pointer-events-auto flex items-center gap-2 text-gray-300 hover:text-white transition-colors bg-white/5 hover:bg-white/10 px-3 py-1.5 rounded-xl border border-white/10 text-sm font-medium cursor-pointer"
+          onClick={() => leaveFloor('/admin?building='+buildingId+'&org='+floorOrg)}
+          className="pointer-events-auto flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-xl border border-border text-sm font-medium cursor-pointer"
         >
           <ArrowLeft size={18} />
-          Dashboard
+          Building floors
         </button>
 
         <div className="pointer-events-auto flex items-center gap-3">
@@ -984,24 +778,24 @@ export default function MapEditor() {
             <div className="relative">
               <button
                 onClick={() => setShowFloorPicker(!showFloorPicker)}
-                className="flex items-center gap-1.5 text-sm bg-white/10 hover:bg-white/20 px-3.5 py-1.5 rounded-xl border border-white/10 transition-colors"
+                className="flex items-center gap-1.5 text-sm bg-slate-50 hover:bg-slate-100 px-3.5 py-1.5 rounded-xl border border-border transition-colors"
               >
                 {floorData?.name || 'Floor'}
                 <ChevronDown size={14} />
               </button>
               {showFloorPicker && (
-                <div className="absolute top-full right-0 mt-2 bg-[#0e0e16]/95 border border-white/15 rounded-xl p-1.5 min-w-[180px] z-50 backdrop-blur-2xl shadow-2xl">
+                <div className="absolute top-full right-0 mt-2 bg-white border border-border rounded-xl p-1.5 min-w-[180px] z-50 shadow-md">
                   {allFloors.map((f) => (
                     <button
                       key={f.id}
                       onClick={() => {
                         setShowFloorPicker(false);
-                        navigate(`/admin/buildings/${buildingId}/floors/${f.id}/editor`);
+                        leaveFloor(`/admin/buildings/${buildingId}/floors/${f.id}/editor`);
                       }}
                       className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
                         f.id === floorId
-                          ? 'bg-blue-600/30 text-blue-400 font-semibold'
-                          : 'text-gray-300 hover:bg-white/10 hover:text-white'
+                          ? 'bg-blue-600/30 text-blue-800 font-semibold'
+                          : 'text-text-secondary hover:bg-slate-100 hover:text-text-primary'
                       }`}
                     >
                       L{f.level} — {f.name}
@@ -1012,18 +806,18 @@ export default function MapEditor() {
             </div>
           )}
 
-          <span className="font-semibold text-sm text-gray-200">{floorData?.name || 'Map Editor'}</span>
+          <span className="font-semibold text-sm text-text-secondary">{floorData?.name || 'Map Editor'}</span>
 
           {floorData?.real_width_m ? (
-            <span className="text-xs bg-green-500/20 text-green-400 border border-green-500/30 px-2.5 py-1 rounded-full font-medium">
+            <span className="text-xs bg-green-500/20 text-green-800 border border-green-500/30 px-2.5 py-1 rounded-full font-medium">
               Scale: {floorData.real_width_m.toFixed(1)}m ({((floorData.map_width || 1920) / floorData.real_width_m).toFixed(1)} px/m)
             </span>
           ) : (
             <button
               onClick={() => setCurrentTool('scale')}
-              className="text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full hover:bg-amber-500/30 cursor-pointer font-medium"
+              className="text-xs bg-amber-500/20 text-amber-800 border border-amber-500/30 px-2.5 py-1 rounded-full hover:bg-amber-500/30 cursor-pointer font-medium"
             >
-              ⚠️ Set Scale
+              <AlertTriangle size={13} className="inline" /> Set Scale
             </button>
           )}
 
@@ -1034,19 +828,19 @@ export default function MapEditor() {
               onClick={() => setShowValidationDrawer((prev) => !prev)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                 graphValidation.warnings.length === 0
-                  ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 shadow-lg shadow-amber-500/10'
+                  ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 hover:bg-emerald-500/25'
+                  : 'bg-amber-500/20 border border-amber-500/40 text-amber-800 hover:bg-amber-500/30 shadow-lg shadow-amber-500/10'
               }`}
               title="Click to view corridor graph connectivity & reachability warnings"
             >
               {graphValidation.warnings.length === 0 ? (
                 <>
-                  <CheckCircle2 size={14} className="text-emerald-400" />
+                  <CheckCircle2 size={14} className="text-emerald-800" />
                   <span>Graph Valid</span>
                 </>
               ) : (
                 <>
-                  <AlertTriangle size={14} className="text-amber-400" />
+                  <AlertTriangle size={14} className="text-amber-800" />
                   <span>{graphValidation.warnings.length} Graph Warning{graphValidation.warnings.length > 1 ? 's' : ''}</span>
                 </>
               )}
@@ -1056,24 +850,24 @@ export default function MapEditor() {
             {showValidationDrawer && (
               <div
                 id="graph-validation-drawer"
-                className="absolute top-full right-0 mt-2 bg-[#0e0e16]/95 border border-white/15 rounded-2xl p-3 min-w-[320px] max-w-[380px] z-50 backdrop-blur-2xl shadow-2xl pointer-events-auto"
+                className="absolute top-full right-0 mt-2 bg-white border border-border rounded-2xl p-3 w-[min(360px,92vw)] z-50 shadow-md pointer-events-auto"
               >
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
-                  <span className="text-xs font-bold text-gray-200 uppercase tracking-wider">
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-border">
+                  <span className="text-xs font-bold text-text-secondary uppercase tracking-wider">
                     Graph Validation
                   </span>
                   <span className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                     graphValidation.warnings.length === 0
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-amber-500/20 text-amber-400'
+                      ? 'bg-emerald-500/20 text-emerald-800'
+                      : 'bg-amber-500/20 text-amber-800'
                   }`}>
                     {graphValidation.warnings.length === 0 ? 'All Clear' : `${graphValidation.warnings.length} issue${graphValidation.warnings.length > 1 ? 's' : ''}`}
                   </span>
                 </div>
 
                 {graphValidation.warnings.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-gray-400">
-                    <CheckCircle2 size={24} className="mx-auto text-emerald-400 mb-1.5" />
+                  <div className="py-4 text-center text-xs text-text-secondary">
+                    <CheckCircle2 size={24} className="mx-auto text-emerald-800 mb-1.5" />
                     All rooms are reachable and corridor graph is fully connected.
                   </div>
                 ) : (
@@ -1081,10 +875,10 @@ export default function MapEditor() {
                     {graphValidation.warnings.map((w) => (
                       <div
                         key={w.id}
-                        className="p-2.5 rounded-xl bg-white/5 border border-white/8 hover:border-amber-500/40 transition-colors"
+                        className="p-2.5 rounded-xl bg-slate-50 border border-border hover:border-amber-500/40 transition-colors"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
                             <AlertTriangle size={13} className="shrink-0" />
                             <span>{w.title}</span>
                           </div>
@@ -1094,13 +888,13 @@ export default function MapEditor() {
                                 handleSelect({ type: w.elementType || 'room', id: w.elementId });
                                 setShowValidationDrawer(false);
                               }}
-                              className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 cursor-pointer font-medium"
+                              className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 border border-blue-500/30 cursor-pointer font-medium"
                             >
                               Focus
                             </button>
                           )}
                         </div>
-                        <p className="text-[11px] text-gray-400 mt-1 leading-relaxed">
+                        <p className="text-[11px] text-text-secondary mt-1 leading-relaxed">
                           {w.message}
                         </p>
                       </div>
@@ -1132,31 +926,31 @@ export default function MapEditor() {
             }}
             className={`text-xs px-3 py-1.5 rounded-xl font-medium border flex items-center gap-1.5 transition-all cursor-pointer ${
               showRouteModal || (simulatedRoute && !simulatedRoute.error)
-                ? 'bg-blue-600/30 border-blue-500/60 text-blue-300 shadow-lg shadow-blue-500/10'
-                : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300'
+                ? 'bg-blue-600/30 border-blue-500/60 text-blue-800 shadow-lg shadow-blue-500/10'
+                : 'bg-slate-50 hover:bg-slate-100 border-border text-text-secondary'
             }`}
             title="Simulate and verify multi-floor pathfinding between rooms and nodes"
           >
-            <Compass size={14} className={simulatedRoute && !simulatedRoute.error ? 'text-blue-400' : 'text-gray-400'} />
+            <Compass size={14} className={simulatedRoute && !simulatedRoute.error ? 'text-blue-800' : 'text-text-secondary'} />
             <span>{simulatedRoute && !simulatedRoute.error ? `Route: ${simulatedRoute.totalNodes} Nodes` : 'Simulate Route'}</span>
           </button>
 
           <button
-            onClick={() => navigate(`/admin/buildings/${buildingId}/floors/${floorId}/print-qrs`)}
-            className="text-xs bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer"
+            onClick={() => leaveFloor(`/admin/buildings/${buildingId}/floors/${floorId}/print-qrs`)}
+            className="text-xs text-white bg-accent-blue hover:bg-blue-800 px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer"
           >
             Print QRs
           </button>
 
           {/* Saving Status Badge */}
           {saving && (
-            <span className="text-xs text-blue-400 flex items-center bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20">
+            <span className="text-xs text-blue-800 flex items-center bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20">
               <Loader2 className="animate-spin w-3.5 h-3.5 mr-1.5" /> Saving...
             </span>
           )}
 
           {saveSuccessNotice && (
-            <span className="text-xs text-green-400 flex items-center bg-green-500/10 px-3 py-1.5 rounded-xl border border-green-500/20 animate-fadeIn">
+            <span className="text-xs text-green-800 flex items-center bg-green-500/10 px-3 py-1.5 rounded-xl border border-green-500/20 animate-fadeIn">
               <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" /> Saved!
             </span>
           )}
@@ -1164,7 +958,7 @@ export default function MapEditor() {
       </div>
 
       {/* Left Toolbar */}
-      <MapToolbar
+      <MapToolbar roomType={roomType} setRoomType={setRoomType}
         currentTool={currentTool}
         setTool={setCurrentTool}
         nodeType={nodeType}
@@ -1187,7 +981,7 @@ export default function MapEditor() {
       />
 
       {/* Interactive Konva Canvas */}
-      <CanvasManager
+      <CanvasManager roomType={roomType}
         currentTool={currentTool}
         onSwitchTool={setCurrentTool}
         nodeType={nodeType}
@@ -1304,24 +1098,24 @@ export default function MapEditor() {
 
       {/* Floating Prompt: Add Corridor Node at Door */}
       {doorNodeSuggestion && (
-        <div className="absolute bottom-6 right-6 z-40 bg-[#0d0d14]/95 border border-blue-500/40 backdrop-blur-2xl rounded-2xl p-4 shadow-2xl flex items-center gap-4 animate-fadeIn">
+        <div className="absolute bottom-6 right-6 z-40 bg-white border border-blue-500/40 rounded-2xl p-4 shadow-md flex items-center gap-4 animate-fadeIn">
           <div className="flex items-center gap-2.5">
-            <span className="text-xl">🚪</span>
+            <DoorOpen size={20} />
             <div>
-              <div className="text-sm font-semibold text-white">Door Placed</div>
-              <div className="text-xs text-gray-400">Add a corridor node at this door position?</div>
+              <div className="text-sm font-semibold text-text-primary">Door Placed</div>
+              <div className="text-xs text-text-secondary">Add a corridor node at this door position?</div>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={handleAcceptDoorNode}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-md transition-colors cursor-pointer"
+              className="px-3.5 py-1.5 bg-accent-blue hover:bg-blue-800 text-white rounded-xl text-xs font-semibold shadow-md transition-colors cursor-pointer"
             >
               Add Node
             </button>
             <button
               onClick={handleDismissDoorNode}
-              className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white rounded-xl text-xs font-medium transition-colors cursor-pointer"
+              className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-text-secondary hover:text-text-primary rounded-xl text-xs font-medium transition-colors cursor-pointer"
             >
               Dismiss
             </button>
@@ -1330,7 +1124,7 @@ export default function MapEditor() {
       )}
 
       {/* Walk-to-Draw Mobile-First Path Capture Floating Panel */}
-      <WalkCapturePanel
+      {currentTool === 'walk' && <WalkCapturePanel
         active={currentTool === 'walk'}
         startAnchor={walkStartAnchor}
         facingAngle={walkFacingAngle}
@@ -1360,7 +1154,7 @@ export default function MapEditor() {
           setWalkCorrectedData(null);
           setWalkSnappedEndNode(null);
         }}
-      />
+      />}
 
       {/* Scale Calibration Dialog */}
       {calibrationPts && (
@@ -1389,16 +1183,16 @@ export default function MapEditor() {
       {/* Route Simulation / Multi-Floor Pathfinding Modal */}
       {showRouteModal && (
         <div id="route-simulation-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#0f172a] border border-blue-500/30 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
+          <div className="bg-white border border-blue-500/30 rounded-3xl w-full max-w-2xl overflow-hidden shadow-md flex flex-col max-h-[88vh]">
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-white/5">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-slate-50">
               <div className="flex items-center gap-2.5">
-                <Compass className="w-5 h-5 text-blue-400" />
-                <h3 className="font-semibold text-white text-base">Multi-Floor Route Simulator</h3>
+                <Compass className="w-5 h-5 text-blue-800" />
+                <h3 className="font-semibold text-text-primary text-base">Multi-Floor Route Simulator</h3>
               </div>
               <button
                 onClick={() => setShowRouteModal(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1409,13 +1203,13 @@ export default function MapEditor() {
               {/* Origin and Destination pickers */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Start Location Card */}
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-border space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-400 uppercase tracking-wider">Start Origin</span>
-                    <span className="text-[11px] text-gray-400">Step 1</span>
+                    <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">Start Origin</span>
+                    <span className="text-[11px] text-text-secondary">Step 1</span>
                   </div>
                   <div>
-                    <label className="text-[11px] text-gray-400 block mb-1 font-medium">Floor</label>
+                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Floor</label>
                     <select
                       value={routeStart.floorId || floorId}
                       onChange={(e) => {
@@ -1425,7 +1219,7 @@ export default function MapEditor() {
                         setRouteStart(s);
                         handleComputeRoute(s, routeEnd);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
                     >
                       {allFloors.map((f) => (
                         <option key={f.id} value={f.id}>{f.name} (Level {f.level})</option>
@@ -1433,7 +1227,7 @@ export default function MapEditor() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-gray-400 block mb-1 font-medium">Room</label>
+                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Room</label>
                     <select
                       value={routeStart.id}
                       onChange={(e) => {
@@ -1441,7 +1235,7 @@ export default function MapEditor() {
                         setRouteStart(s);
                         handleComputeRoute(s, routeEnd);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
                     >
                       <option value="">Select Starting Room...</option>
                       {allBuildingRooms
@@ -1454,13 +1248,13 @@ export default function MapEditor() {
                 </div>
 
                 {/* Destination Location Card */}
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-border space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Destination</span>
-                    <span className="text-[11px] text-gray-400">Final Target</span>
+                    <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Destination</span>
+                    <span className="text-[11px] text-text-secondary">Final Target</span>
                   </div>
                   <div>
-                    <label className="text-[11px] text-gray-400 block mb-1 font-medium">Floor</label>
+                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Floor</label>
                     <select
                       value={routeEnd.floorId}
                       onChange={(e) => {
@@ -1470,7 +1264,7 @@ export default function MapEditor() {
                         setRouteEnd(endObj);
                         handleComputeRoute(routeStart, endObj);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
                     >
                       {allFloors.map((f) => (
                         <option key={f.id} value={f.id}>{f.name} (Level {f.level})</option>
@@ -1478,7 +1272,7 @@ export default function MapEditor() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-gray-400 block mb-1 font-medium">Room</label>
+                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Room</label>
                     <select
                       value={routeEnd.id}
                       onChange={(e) => {
@@ -1486,7 +1280,7 @@ export default function MapEditor() {
                         setRouteEnd(endObj);
                         handleComputeRoute(routeStart, endObj);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
                     >
                       <option value="">Select Destination Room...</option>
                       {allBuildingRooms
@@ -1503,7 +1297,7 @@ export default function MapEditor() {
               {simulatedRoute && (
                 <div className="space-y-4">
                   {simulatedRoute.error ? (
-                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs flex items-center gap-2">
                       <AlertTriangle size={16} className="shrink-0" />
                       <span>{simulatedRoute.error}</span>
                     </div>
@@ -1511,26 +1305,26 @@ export default function MapEditor() {
                     <>
                       {/* Summary Badges */}
                       <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs">
-                        <span className="px-2.5 py-1 rounded-lg bg-blue-500/20 text-blue-300 font-semibold">
+                        <span className="px-2.5 py-1 rounded-lg bg-blue-500/20 text-blue-800 font-semibold">
                           ✓ {simulatedRoute.totalNodes} Nodes in Path
                         </span>
                         {simulatedRoute.crossesFloors ? (
-                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-semibold flex items-center gap-1">
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-800 font-semibold flex items-center gap-1">
                             🪜 Crosses {simulatedRoute.floorSegments.length} Floors via {simulatedRoute.connectorsUsed?.map((c) => c.type.toUpperCase()).join(', ') || 'STAIRS'}
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 font-semibold">
+                          <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-800 font-semibold">
                             Single Floor Route
                           </span>
                         )}
-                        <span className="text-gray-400 ml-auto text-[11px]">
+                        <span className="text-text-secondary ml-auto text-[11px]">
                           Route highlighted on canvas
                         </span>
                       </div>
 
                       {/* Turn-by-Turn Path Sequence */}
-                      <div id="route-node-sequence-list" className="rounded-2xl bg-black/40 border border-white/10 p-3 max-h-[240px] overflow-y-auto space-y-1.5">
-                        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2">
+                      <div id="route-node-sequence-list" className="rounded-2xl bg-slate-50 border border-border p-3 max-h-[240px] overflow-y-auto space-y-1.5">
+                        <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-2">
                           Turn-by-Turn Path Sequence:
                         </div>
                         {simulatedRoute.pathNodes?.map((n, idx) => {
@@ -1541,26 +1335,26 @@ export default function MapEditor() {
                           return (
                             <div key={n.id} className="space-y-1.5">
                               {crossesHere && (
-                                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-2 my-1 shadow-md">
-                                  <span className="text-base">🪜</span>
+                                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-800 text-xs font-bold flex items-center gap-2 my-1 shadow-md">
+                                  <ArrowRight size={16} />
                                   <span>CROSS-FLOOR CONNECTOR: {allFloors.find(f => f.id === prev.floor_id)?.name || 'Floor 1'} ➔ {fl?.name || 'Floor 2'} via STAIRS</span>
                                 </div>
                               )}
                               <div className={`p-2 rounded-xl text-xs flex items-center justify-between ${
-                                n.floor_id === floorId ? 'bg-blue-500/15 border border-blue-500/30 text-blue-200' : 'bg-white/5 border border-white/5 text-gray-300'
+                                n.floor_id === floorId ? 'bg-blue-500/15 border border-blue-500/30 text-blue-800' : 'bg-slate-50 border border-border text-text-secondary'
                               }`}>
                                 <div className="flex items-center gap-2">
-                                  <span className="w-5 h-5 rounded-full bg-white/10 text-gray-300 flex items-center justify-center text-[10px] font-bold">
+                                  <span className="w-5 h-5 rounded-full bg-slate-50 text-text-secondary flex items-center justify-center text-[10px] font-bold">
                                     {idx + 1}
                                   </span>
-                                  <span className="font-semibold text-white">
+                                  <span className="font-semibold text-text-primary">
                                     {n.type === 'stairs' ? '🪜 Stairs Node' : n.type === 'room_door' ? '🚪 Door Node' : 'Corridor Node'}
                                   </span>
-                                  <span className="text-[11px] text-gray-400">
+                                  <span className="text-[11px] text-text-secondary">
                                     ({fl?.name || 'Floor'})
                                   </span>
                                 </div>
-                                <span className="text-[10px] font-mono text-gray-400">
+                                <span className="text-[10px] font-mono text-text-secondary">
                                   Node ID: {n.id.slice(0, 8)}... at ({n.x}, {n.y})
                                 </span>
                               </div>
@@ -1572,17 +1366,17 @@ export default function MapEditor() {
                       {/* Quick Floor View Switches */}
                       <div className="flex items-center justify-between pt-2">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-gray-400">Switch Floor View:</span>
+                          <span className="text-xs text-text-secondary">Switch Floor View:</span>
                           {simulatedRoute.floorSegments?.map((seg) => (
                             <button
                               key={seg.floorId}
                               onClick={() => {
-                                navigate(`/admin/buildings/${buildingId}/floors/${seg.floorId}/editor`);
+                                leaveFloor(`/admin/buildings/${buildingId}/floors/${seg.floorId}/editor`);
                               }}
                               className={`text-xs px-3 py-1.5 rounded-xl font-medium border cursor-pointer transition-colors ${
                                 seg.floorId === floorId
                                   ? 'bg-blue-600 text-white border-blue-500'
-                                  : 'bg-white/10 hover:bg-white/20 text-gray-300 border-white/10'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-text-secondary border-border'
                               }`}
                             >
                               {seg.floorName} {seg.floorId === floorId ? '(Active Canvas)' : ''}
@@ -1591,7 +1385,7 @@ export default function MapEditor() {
                         </div>
                         <button
                           onClick={() => setSimulatedRoute(null)}
-                          className="text-xs text-gray-400 hover:text-red-400 cursor-pointer"
+                          className="text-xs text-text-secondary hover:text-red-800 cursor-pointer"
                         >
                           Clear Route
                         </button>

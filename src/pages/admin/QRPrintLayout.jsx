@@ -9,6 +9,13 @@ export default function QRPrintLayout() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [qrPoints, setQrPoints] = useState([]);
+  const [visitorAddress,setVisitorAddress]=useState(import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin);
+  const [error,setError]=useState('');
+  let base;
+  try {
+    const url=new URL(visitorAddress);
+    if(['https:','http:'].includes(url.protocol)) base=url.origin;
+  } catch { /* Incomplete address while typing. */ }
   const [floorName, setFloorName] = useState('');
 
   useEffect(() => {
@@ -16,33 +23,34 @@ export default function QRPrintLayout() {
       try {
         const { data: floor } = await supabase
           .from('floors')
-          .select('name')
+          .select('name,building_id')
           .eq('id', floorId)
-          .single();
-        if (floor) setFloorName(floor.name);
+          .single().throwOnError();
+        if (floor.building_id !== buildingId) throw Error('The floor belongs to another building.');
+        setFloorName(floor.name);
 
         // Fetch nodes for this floor that have QRs
         const { data: nodes } = await supabase
           .from('nodes')
-          .select('id')
-          .eq('floor_id', floorId);
+          .select('id,label,type,x,y')
+          .eq('floor_id', floorId).throwOnError();
         
         if (nodes && nodes.length > 0) {
           const nodeIds = nodes.map(n => n.id);
           const { data: qrs } = await supabase
             .from('qr_points')
             .select('*')
-            .in('node_id', nodeIds);
-          if (qrs) setQrPoints(qrs);
+            .in('node_id', nodeIds).throwOnError();
+          if (qrs) setQrPoints(qrs.map(q=>({...q,node:nodes.find(n=>n.id===q.node_id)})));
         }
       } catch (err) {
-        console.error('Error loading QR points:', err);
+        setError(err.message);
       } finally {
         setLoading(false);
       }
     }
     loadData();
-  }, [floorId]);
+  }, [floorId,buildingId]);
 
   if (loading) {
     return (
@@ -55,35 +63,41 @@ export default function QRPrintLayout() {
   return (
     <div className="bg-white text-black min-h-screen">
       {/* Non-printable header */}
-      <div className="print:hidden p-4 border-b flex justify-between items-center bg-[#0a0a0f] text-white">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-2 hover:text-gray-300">
+      <div className="print:hidden p-4 border-b border-border flex flex-wrap gap-3 justify-between items-center bg-white text-text-primary">
+        <button onClick={() => navigate(-1)} className="btn-secondary">
           <ArrowLeft size={20} /> Back
         </button>
         <h1 className="font-semibold text-lg">Print QR Anchors - {floorName}</h1>
         <button 
-          onClick={() => window.print()}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg"
+          disabled={!base || !qrPoints.length} onClick={() => window.print()}
+          className="btn-primary"
         >
           <Printer size={20} /> Print (A4)
         </button>
       </div>
 
+      <div className="print:hidden p-4 max-w-5xl mx-auto">
+        <label>Visitor app address <input aria-label="Visitor app address" className="input-field mt-1 mb-2 max-w-lg" type="url" value={visitorAddress} onChange={e=>setVisitorAddress(e.target.value)}/></label>
+        {!base ? <p>Enter the full address of the visitor app.</p> : ['localhost','127.0.0.1'].includes(new URL(base).hostname) && <p>For signs that open on visitors’ phones, enter the published IndoorNav address before printing.</p>}
+        {error && <p role="alert">{error}</p>}
+        {!error && !qrPoints.length && <p>Assign QR anchors to waypoints in the floor editor and save the floor first.</p>}
+      </div>
       {/* Printable Grid */}
       <div className="p-8 print:p-0">
-        <div className="grid grid-cols-2 md:grid-cols-3 print:grid-cols-3 gap-8 print:gap-4 max-w-5xl mx-auto">
-          {qrPoints.map((qr, index) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3 gap-8 print:gap-4 max-w-5xl mx-auto">
+          {qrPoints.filter(()=>base).map(qr => (
             <div key={qr.id} className="border-2 border-dashed border-gray-300 p-6 flex flex-col items-center justify-center rounded-xl text-center page-break-inside-avoid">
-              <h2 className="text-xl font-bold mb-4 font-sans text-gray-800">IndoorNav Anchor</h2>
+              <h2 className="text-xl font-bold mb-4 font-sans text-gray-800">{floorName}</h2>
               <div className="bg-white p-2 rounded shadow-sm">
                 <QRCodeSVG 
-                  value={qr.qr_code_value} 
+                  value={new URL(new URL(qr.qr_code_value, window.location.origin).pathname + '?loc=' + encodeURIComponent(qr.node_id),base).href}
                   size={150}
                   level="H"
                   includeMargin={true}
                 />
               </div>
               <p className="mt-4 text-sm text-gray-500 font-mono break-all max-w-[200px]">
-                {qr.node_id.substring(0, 8)}
+                {qr.node?.label || qr.node?.type} · {Math.round(qr.node?.x)}, {Math.round(qr.node?.y)}
               </p>
               <p className="text-xs text-gray-400 mt-2">Scan to pinpoint your location</p>
             </div>

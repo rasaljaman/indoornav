@@ -46,6 +46,7 @@ export async function getCachedOrg(orgSlug) {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(orgSlug);
+      tx.oncomplete = () => db.close();
 
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
@@ -54,6 +55,23 @@ export async function getCachedOrg(orgSlug) {
     console.warn('IndexedDB read failed:', err);
     return null;
   }
+}
+
+export async function listDownloadedOrganizations() {
+  const db = await openDatabase();
+  return new Promise((resolve,reject)=>{
+    const orgs = [];
+    const tx = db.transaction(STORE_NAME,'readonly');
+    const request = tx.objectStore(STORE_NAME).openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (cursor.value.data?.org) orgs.push(cursor.value.data.org);
+      cursor.continue();
+    };
+    tx.oncomplete = () => { db.close(); resolve(orgs.sort((a,b)=>a.name.localeCompare(b.name))); };
+    tx.onabort = tx.onerror = () => { db.close(); reject(tx.error); };
+  });
 }
 
 /**
@@ -72,9 +90,9 @@ export async function saveCachedOrg(orgSlug, dataBundle) {
         data: dataBundle
       };
 
-      const req = store.put(record);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
+      store.put(record);
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onabort = tx.onerror = () => { db.close(); reject(tx.error); };
     });
   } catch (err) {
     console.warn('IndexedDB write failed:', err);
@@ -85,182 +103,69 @@ export async function saveCachedOrg(orgSlug, dataBundle) {
 /**
  * Fetches all organization map data from Supabase in batch
  */
-export async function fetchAllOrgDataFromSupabase(orgSlug, supabase) {
-  // 1. Fetch organization
-  const { data: org, error: orgError } = await supabase
-    .from('organizations')
-    .select('*')
-    .eq('slug', orgSlug)
-    .single();
-
-  if (orgError || !org) {
-    throw new Error(`Organization '${orgSlug}' not found.`);
-  }
-
-  // 2. Fetch all buildings for this org
-  const { data: buildings } = await supabase
-    .from('buildings')
-    .select('*')
-    .eq('org_id', org.id)
-    .order('name');
-
-  const buildingList = buildings || [];
-  const buildingIds = buildingList.map(b => b.id);
-
-  let floors = [];
-  let rooms = [];
-  let walls = [];
-  let doors = [];
-  let nodes = [];
-  let edges = [];
-  let qrPoints = [];
-  let floorConnectors = [];
-
-  if (buildingIds.length > 0) {
-    // 3. Fetch all floors across buildings
-    const { data: floorsData } = await supabase
-      .from('floors')
-      .select('*')
-      .in('building_id', buildingIds)
-      .order('level');
-
-    floors = floorsData || [];
-    const floorIds = floors.map(f => f.id);
-
-    if (floorIds.length > 0) {
-      // 4. Fetch all rooms across floors
-      const { data: roomsData } = await supabase
-        .from('rooms')
-        .select('*')
-        .in('floor_id', floorIds);
-      rooms = roomsData || [];
-
-      // 4b. Fetch all walls across floors
-      const { data: wallsData } = await supabase
-        .from('walls')
-        .select('*')
-        .in('floor_id', floorIds);
-      const wallsList = wallsData || [];
-      walls = wallsList;
-
-      // 4c. Fetch all doors for these walls
-      const wallIds = wallsList.map(w => w.id);
-      if (wallIds.length > 0) {
-        const { data: doorsData } = await supabase
-          .from('doors')
-          .select('*')
-          .in('wall_id', wallIds);
-        doors = doorsData || [];
-      }
-
-      // 5. Fetch all nodes across floors
-      const { data: nodesData } = await supabase
-        .from('nodes')
-        .select('*')
-        .in('floor_id', floorIds);
-      nodes = nodesData || [];
-      const nodeIds = nodes.map(n => n.id);
-
-      if (nodeIds.length > 0) {
-        // 6. Fetch all edges for these nodes
-        const { data: edgesData } = await supabase
-          .from('edges')
-          .select('*')
-          .in('from_node', nodeIds);
-        edges = edgesData || [];
-
-        // 7. Fetch all QR points for these nodes
-        const { data: qrData } = await supabase
-          .from('qr_points')
-          .select('*')
-          .in('node_id', nodeIds);
-        qrPoints = qrData || [];
-
-        // 8. Fetch all floor connectors across building nodes
-        const { data: fcData } = await supabase
-          .from('floor_connectors')
-          .select('*');
-        floorConnectors = fcData || [];
-      }
+// Fetch stable pages and keep large IN filters below URL length limits.
+async function readRows(supabase, table, column, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 60) {
+    const batch = ids.slice(i, i + 60);
+    for (let offset = 0; ; offset += 500) {
+      const query = supabase.from(table).select('*').in(column, batch).order('id').range(offset, offset + 499);
+      if (typeof AbortSignal.timeout === 'function') query.abortSignal(AbortSignal.timeout(12000));
+      const { data } = await query.throwOnError();
+      rows.push(...data);
+      if (data.length < 500) break;
     }
   }
-
-  return {
-    org,
-    buildings: buildingList,
-    floors,
-    rooms,
-    walls,
-    doors,
-    nodes,
-    edges,
-    qrPoints,
-    floorConnectors
-  };
+  return rows;
 }
 
-/**
- * Offline-First Orchestrator:
- * 1. Checks IndexedDB first.
- * 2. If present, returns cached data immediately.
- * 3. Checks staleness (> 24h) and triggers background refresh if online.
- * 4. If absent, fetches from Supabase and populates cache.
- * 5. If absent and offline, returns NO_OFFLINE_CACHE error.
- */
+export async function fetchAllOrgDataFromSupabase(orgSlug, supabase) {
+  const orgQuery = supabase.from('organizations').select('*').eq('slug', orgSlug).single();
+  if (typeof AbortSignal.timeout === 'function') orgQuery.abortSignal(AbortSignal.timeout(12000));
+  const { data: org } = await orgQuery.throwOnError();
+  const [compounds, buildings] = await Promise.all([
+    readRows(supabase, 'compounds', 'org_id', [org.id]),
+    readRows(supabase, 'buildings', 'org_id', [org.id]),
+  ]);
+  compounds.sort((a,b) => a.created_at.localeCompare(b.created_at));
+  buildings.sort((a,b) => a.name.localeCompare(b.name));
+  const ids = rows => rows.map(row => row.id);
+  const [features, floors] = await Promise.all([
+    readRows(supabase, 'compound_features', 'compound_id', ids(compounds)),
+    readRows(supabase, 'floors', 'building_id', ids(buildings)),
+  ]);
+  floors.sort((a,b) => a.level-b.level || a.name.localeCompare(b.name));
+  features.sort((a,b) => a.name.localeCompare(b.name));
+  const floorIds = ids(floors);
+  const [rooms, walls, nodes] = await Promise.all(['rooms','walls','nodes'].map(table => readRows(supabase,table,'floor_id',floorIds)));
+  const nodeIds = ids(nodes);
+  const [doors, edges, qrPoints, floorConnectors] = await Promise.all([
+    readRows(supabase,'doors','wall_id',ids(walls)), readRows(supabase,'edges','from_node',nodeIds),
+    readRows(supabase,'qr_points','node_id',nodeIds), readRows(supabase,'floor_connectors','node_a',nodeIds),
+  ]);
+  return { org, compounds, features, buildings, floors, rooms, walls, doors, nodes, edges, qrPoints, floorConnectors };
+}
+
+// Refresh the full map online. A failed or offline load uses the last complete bundle.
 export async function loadOrgDataOfflineFirst(
   orgSlug,
-  supabase,
-  { maxAgeMs = 24 * 60 * 60 * 1000 } = {}
+  supabase
 ) {
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-  // 1. Check local cache
   const cached = await getCachedOrg(orgSlug);
-
-  if (cached && cached.data) {
-    const isStale = Date.now() - cached.timestamp > maxAgeMs;
-
-    // Background refresh if online and stale
-    if (isStale && isOnline && supabase) {
-      fetchAllOrgDataFromSupabase(orgSlug, supabase)
-        .then(freshData => saveCachedOrg(orgSlug, freshData))
-        .catch(err => console.warn('Background cache refresh failed:', err));
+  if (isOnline && supabase) {
+    try {
+      const data = await fetchAllOrgDataFromSupabase(orgSlug, supabase);
+      await saveCachedOrg(orgSlug, data);
+      return { data, fromCache: false };
+    } catch (err) {
+      if (!cached?.data) throw err;
     }
-
-    return {
-      data: cached.data,
-      fromCache: true,
-      isStale,
-      timestamp: cached.timestamp
-    };
   }
-
-  // 2. If not cached and offline, fail gracefully
-  if (!isOnline) {
-    return {
-      data: null,
-      fromCache: false,
-      error: 'NO_OFFLINE_CACHE',
-      message: 'First-time setup requires an internet connection to download the indoor map.'
-    };
-  }
-
-  // 3. Fetch live from Supabase and cache locally
-  if (!supabase) {
-    throw new Error('Supabase client required for live fetch');
-  }
-
-  const freshData = await fetchAllOrgDataFromSupabase(orgSlug, supabase);
-  await saveCachedOrg(orgSlug, freshData);
-
-  return {
-    data: freshData,
-    fromCache: false,
-    isStale: false,
-    timestamp: Date.now()
-  };
+  if (cached?.data) return { data: cached.data, fromCache: true };
+  return { data: null, fromCache: false, error: 'NO_OFFLINE_CACHE' };
 }
-
 /**
  * Finds a node by ID in the cached organization dataset
  */

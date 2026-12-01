@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useRef } from 'react';
 import {
   Footprints,
   Compass,
@@ -20,6 +20,8 @@ const NODE_TYPES = [
   { id: 'junction', label: 'Junction', color: '#1A73E8', letter: 'J' },
   { id: 'room_door', label: 'Door', color: '#10B981', letter: 'D' },
   { id: 'stairs', label: 'Stairs', color: '#F97316', letter: 'S' },
+  { id: 'lift', label: 'Lift', color: '#8B5CF6', letter: 'L' },
+  { id: 'ramp', label: 'Ramp', color: '#74896A', letter: 'R' },
   { id: 'entrance', label: 'Entrance', color: '#EF4444', letter: 'E' },
 ];
 
@@ -58,47 +60,27 @@ export default function WalkCapturePanel({
   // Reference to PositionTracker instance
   const trackerRef = useRef(null);
 
-  // 1. Initialize tracker on mount
+  const lastRecordedStep = useRef(0);
+  const onPosition = useEffectEvent(state => {
+    setCurrentHeading(state.heading);
+    setCompassHeading(state.compassHeading);
+    if (phase !== 'walking' || lastRecordedStep.current === state.stepCount) return;
+    lastRecordedStep.current = state.stepCount;
+    setStepCount(state.stepCount);
+    const point = { x: Math.round(state.rawX*10)/10, y: Math.round(state.rawY*10)/10 };
+    setCurrentPos(point);
+    setTrailPoints(previous => [...previous,point]);
+  });
   useEffect(() => {
-    const tracker = new PositionTracker({
-      stepLengthMeters: stepLengthMeters,
-      pixelsPerMeter: pixelsPerMeter,
-      stepThreshold: 1.3,
-      debounceMs: 280,
-    });
-
-    const unsubscribe = tracker.onUpdate((state) => {
-      setCurrentHeading(state.heading);
-      setCompassHeading(state.compassHeading);
-
-      // Only advance position if currently walking
-      if (phase === 'walking') {
-        setStepCount(state.stepCount);
-        const pt = { x: Math.round(state.rawX * 10) / 10, y: Math.round(state.rawY * 10) / 10 };
-        setCurrentPos(pt);
-        setTrailPoints((prev) => {
-          const updated = [...prev, pt];
-          if (onUpdateTrail) onUpdateTrail(updated, waypoints, pt, state.heading);
-          return updated;
-        });
-      }
-    });
-
+    const tracker = new PositionTracker({stepThreshold:1.3,debounceMs:280});
     trackerRef.current = tracker;
-
-    return () => {
-      tracker.stop();
-      unsubscribe();
-    };
-  }, [pixelsPerMeter, stepLengthMeters]);
-
-  // Update pixels per meter if scale changes
+    const unsubscribe = tracker.onUpdate(state => onPosition(state));
+    return () => { tracker.stop(); unsubscribe(); };
+  }, []);
   useEffect(() => {
-    if (trackerRef.current) {
-      trackerRef.current.setPixelsPerMeter(pixelsPerMeter);
-    }
-  }, [pixelsPerMeter]);
-
+    trackerRef.current?.setPixelsPerMeter(pixelsPerMeter);
+    trackerRef.current?.setStepLength(stepLengthMeters);
+  }, [pixelsPerMeter,stepLengthMeters]);
   // Sync start anchor to tracker
   useEffect(() => {
     if (startAnchor && trackerRef.current) {
@@ -145,6 +127,7 @@ export default function WalkCapturePanel({
       trackerRef.current.start();
     }
 
+    lastRecordedStep.current = 0;
     // Initialize first waypoint at start anchor
     const firstWp = {
       id: `wp-${Date.now()}-start`,
@@ -290,24 +273,24 @@ export default function WalkCapturePanel({
   return (
     <div
       id="walk-capture-panel"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[95vw] max-w-lg bg-[#0e131f]/95 border border-blue-500/30 backdrop-blur-2xl rounded-3xl p-4 shadow-[0_10px_35px_rgba(0,0,0,0.7)] text-white select-none animate-fadeIn"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[95vw] max-w-lg bg-white border border-blue-500/30 rounded-3xl p-4 shadow-lg text-text-primary select-none animate-fadeIn"
     >
       {/* Top Telemetry Header */}
-      <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10 text-xs">
+      <div className="flex items-center justify-between pb-3 mb-3 border-b border-border text-xs">
         <div className="flex items-center gap-2">
-          <div className={`p-1.5 rounded-xl ${phase === 'walking' ? 'bg-amber-500/20 text-amber-400 animate-pulse' : 'bg-blue-500/20 text-blue-400'}`}>
+          <div className={`p-1.5 rounded-xl ${phase === 'walking' ? 'bg-amber-500/20 text-amber-800 animate-pulse' : 'bg-blue-500/20 text-blue-800'}`}>
             <Footprints size={16} />
           </div>
           <div>
-            <div className="font-semibold text-white flex items-center gap-1.5">
+            <div className="font-semibold text-text-primary flex items-center gap-1.5">
               <span>Walk-to-Draw Path Capture</span>
               {phase === 'walking' && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 text-[10px] font-bold">
                   RECORDING
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-gray-400">
+            <div className="text-[11px] text-text-secondary">
               {phase === 'setup' && '1. Set start position & facing direction'}
               {phase === 'walking' && `${stepCount} steps • ${totalDistanceMeters}m walked`}
               {phase === 'review' && 'Review captured draft path'}
@@ -317,7 +300,7 @@ export default function WalkCapturePanel({
 
         <button
           onClick={onCancel}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-slate-100 transition-colors cursor-pointer"
           title="Cancel walk-to-draw"
         >
           <X size={16} />
@@ -328,20 +311,20 @@ export default function WalkCapturePanel({
       {phase === 'setup' && (
         <div className="space-y-3 text-xs">
           {/* Start Anchor Status */}
-          <div className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between">
+          <div className="p-3 rounded-2xl bg-slate-50 border border-border flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <MapPin size={18} className={startAnchor ? 'text-emerald-400' : 'text-gray-500'} />
+              <MapPin size={18} className={startAnchor ? 'text-emerald-800' : 'text-text-muted'} />
               <div>
-                <div className="font-medium text-white">
+                <div className="font-medium text-text-primary">
                   {startAnchor ? `Start Anchor: (${Math.round(startAnchor.x)}, ${Math.round(startAnchor.y)})` : 'Tap canvas to set start anchor'}
                 </div>
-                <div className="text-[11px] text-gray-400">
+                <div className="text-[11px] text-text-secondary">
                   {startAnchor?.label || (startAnchor ? 'Known starting point' : 'Tap any corridor node, door, or position')}
                 </div>
               </div>
             </div>
             {startAnchor && (
-              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 text-[10px] font-bold">
                 ✓ Set
               </span>
             )}
@@ -349,11 +332,11 @@ export default function WalkCapturePanel({
 
           {/* Facing Direction Alignment */}
           {startAnchor && (
-            <div className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2">
+            <div className="p-3 rounded-2xl bg-slate-50 border border-border space-y-2">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-gray-300">
-                  <Compass size={16} className="text-blue-400" />
-                  <span>Facing Direction: <strong className="text-white">{Math.round(facingAngle)}°</strong></span>
+                <div className="flex items-center gap-2 text-text-secondary">
+                  <Compass size={16} className="text-blue-800" />
+                  <span>Facing Direction: <strong className="text-text-primary">{Math.round(facingAngle)}°</strong></span>
                 </div>
                 <button
                   onClick={() => {
@@ -362,12 +345,12 @@ export default function WalkCapturePanel({
                       onSetFacingAngle(compassHeading || 0);
                     }
                   }}
-                  className="px-2.5 py-1 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 text-[11px] font-semibold transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 text-[11px] font-semibold transition-colors cursor-pointer"
                 >
                   Set Facing Direction
                 </button>
               </div>
-              <p className="text-[11px] text-gray-400 leading-relaxed">
+              <p className="text-[11px] text-text-secondary leading-relaxed">
                 Face physically down the corridor you are about to walk, then tap "Set Facing Direction" to align your phone's compass with the corridor.
               </p>
             </div>
@@ -379,8 +362,8 @@ export default function WalkCapturePanel({
             onClick={handleStartWalking}
             className={`w-full py-3.5 rounded-2xl font-bold text-sm transition-all shadow-lg flex items-center justify-center gap-2 ${
               startAnchor
-                ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-blue-500/25'
-                : 'bg-white/10 text-gray-500 cursor-not-allowed'
+                ? 'bg-accent-blue hover:bg-blue-800 text-white cursor-pointer shadow-blue-500/25'
+                : 'bg-slate-50 text-text-muted cursor-not-allowed'
             }`}
           >
             <Footprints size={18} />
@@ -394,27 +377,27 @@ export default function WalkCapturePanel({
         <div className="space-y-3">
           {/* Real-time Telemetry Strip */}
           <div className="grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-              <div className="text-[10px] text-gray-400 uppercase font-medium">Steps</div>
-              <div className="text-base font-bold text-white mt-0.5">{stepCount}</div>
+            <div className="p-2 rounded-xl bg-slate-50 border border-border">
+              <div className="text-[10px] text-text-secondary uppercase font-medium">Steps</div>
+              <div className="text-base font-bold text-text-primary mt-0.5">{stepCount}</div>
             </div>
-            <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-              <div className="text-[10px] text-gray-400 uppercase font-medium">Distance</div>
-              <div className="text-base font-bold text-emerald-400 mt-0.5">{totalDistanceMeters}m</div>
+            <div className="p-2 rounded-xl bg-slate-50 border border-border">
+              <div className="text-[10px] text-text-secondary uppercase font-medium">Distance</div>
+              <div className="text-base font-bold text-emerald-800 mt-0.5">{totalDistanceMeters}m</div>
             </div>
-            <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-              <div className="text-[10px] text-gray-400 uppercase font-medium">Heading</div>
-              <div className="text-base font-bold text-blue-400 mt-0.5">{Math.round(currentHeading)}°</div>
+            <div className="p-2 rounded-xl bg-slate-50 border border-border">
+              <div className="text-[10px] text-text-secondary uppercase font-medium">Heading</div>
+              <div className="text-base font-bold text-blue-800 mt-0.5">{Math.round(currentHeading)}°</div>
             </div>
           </div>
 
           {/* Quick Inline Node Type Selector */}
           <div>
-            <div className="text-[10px] text-gray-400 uppercase font-semibold mb-1.5 flex items-center justify-between">
+            <div className="text-[10px] text-text-secondary uppercase font-semibold mb-1.5 flex items-center justify-between">
               <span>Next Waypoint Node Type</span>
               <span>{waypoints.length} Dropped</span>
             </div>
-            <div className="grid grid-cols-4 gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
+            <div className="grid grid-cols-4 gap-1 bg-slate-50 p-1 rounded-xl border border-border">
               {NODE_TYPES.map((nt) => (
                 <button
                   key={nt.id}
@@ -422,7 +405,7 @@ export default function WalkCapturePanel({
                   style={{
                     backgroundColor: selectedNodeType === nt.id ? `${nt.color}35` : 'transparent',
                     borderColor: selectedNodeType === nt.id ? nt.color : 'transparent',
-                    color: selectedNodeType === nt.id ? nt.color : '#9ca3af',
+                    color: selectedNodeType === nt.id ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
                   }}
                   className="py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer text-center truncate"
                 >
@@ -435,7 +418,7 @@ export default function WalkCapturePanel({
           {/* Large Thumb-Reachable Drop Waypoint Button */}
           <button
             onClick={handleDropWaypoint}
-            className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white font-bold text-base transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-4 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white font-bold text-base transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer"
           >
             <MapPin size={20} />
             <span>Drop Waypoint ({NODE_TYPES.find((t) => t.id === selectedNodeType)?.label})</span>
@@ -444,24 +427,24 @@ export default function WalkCapturePanel({
           {/* Desktop Testing Simulator Controls & Finish Button */}
           <div className="flex items-center gap-2 pt-1">
             {/* Step Simulator Buttons for testing */}
-            <div className="flex items-center gap-1 bg-white/5 p-1 rounded-xl border border-white/10">
+            <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-border">
               <button
                 onClick={() => handleSimulateTurn(-15)}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 cursor-pointer"
+                className="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-text-secondary cursor-pointer"
                 title="Turn Left 15°"
               >
                 <RotateCcw size={14} />
               </button>
               <button
                 onClick={handleSimulateStep}
-                className="px-2.5 py-1.5 rounded-lg bg-blue-600/40 hover:bg-blue-600/60 text-blue-200 text-xs font-bold cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600/40 hover:bg-blue-600/60 text-blue-800 text-xs font-bold cursor-pointer"
                 title="Simulate 1 Step Forward"
               >
                 +1 Step
               </button>
               <button
                 onClick={() => handleSimulateTurn(15)}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 cursor-pointer"
+                className="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-text-secondary cursor-pointer"
                 title="Turn Right 15°"
               >
                 <RotateCw size={14} />
@@ -487,22 +470,22 @@ export default function WalkCapturePanel({
           {snapCandidate ? (
             <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/30 space-y-2.5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-blue-300">
+                <div className="flex items-center gap-2 font-semibold text-blue-800">
                   <Sparkles size={16} />
                   <span>Snap to Existing Node Detected</span>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-800">
                   {snapCandidate.distanceMeters}m away
                 </span>
               </div>
-              <p className="text-[11px] text-gray-300 leading-relaxed">
-                Endpoint is close to <strong className="text-white">{snapCandidate.node.type || 'corridor'} node</strong>.
+              <p className="text-[11px] text-text-secondary leading-relaxed">
+                Endpoint is close to <strong className="text-text-primary">{snapCandidate.node.type || 'corridor'} node</strong>.
                 Applying linear drift correction stretches and rotates the recorded path smoothly between verified start and end anchors.
               </p>
 
               {/* Drift Correction Toggle */}
               <div className="flex items-center justify-between pt-1">
-                <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={useDriftCorrection}
@@ -512,18 +495,18 @@ export default function WalkCapturePanel({
                   <span>Apply Linear Drift Correction</span>
                 </label>
                 {driftStats && (
-                  <span className="text-[10px] text-blue-300 font-mono">
+                  <span className="text-[10px] text-blue-800 font-mono">
                     Scale: {driftStats.scaleFactor}x • Rot: {driftStats.rotationDegrees}°
                   </span>
                 )}
               </div>
             </div>
           ) : (
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-300 flex items-start gap-2">
+            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 flex items-start gap-2">
               <AlertTriangle size={16} className="shrink-0 mt-0.5" />
               <div>
                 <div className="font-semibold">Unverified Endpoint</div>
-                <div className="text-[11px] text-amber-300/80 mt-0.5">
+                <div className="text-[11px] text-amber-800/80 mt-0.5">
                   The endpoint did not snap to any known node. The raw trail will be recorded as-is and may be adjusted manually in Select mode.
                 </div>
               </div>
@@ -531,16 +514,16 @@ export default function WalkCapturePanel({
           )}
 
           {/* Draft Summary Card */}
-          <div className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between">
+          <div className="p-3 rounded-2xl bg-slate-50 border border-border flex items-center justify-between">
             <div>
-              <div className="font-semibold text-white">
+              <div className="font-semibold text-text-primary">
                 {waypoints.length} Nodes • {Math.max(0, waypoints.length - 1)} Edges
               </div>
-              <div className="text-[11px] text-gray-400 mt-0.5">
+              <div className="text-[11px] text-text-secondary mt-0.5">
                 Total Path Length: ~{totalDistanceMeters} meters
               </div>
             </div>
-            <div className="text-[10px] text-gray-400 text-right font-mono">
+            <div className="text-[10px] text-text-secondary text-right font-mono">
               {useDriftCorrection ? 'Corrected (Pinned)' : 'Raw Dead-Reckoned'}
             </div>
           </div>
@@ -549,14 +532,14 @@ export default function WalkCapturePanel({
           <div className="flex items-center gap-2 pt-1">
             <button
               onClick={handleCommit}
-              className="flex-1 py-3 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition-colors shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 py-3 rounded-2xl bg-accent-blue hover:bg-blue-800 text-white font-bold text-sm transition-colors shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 cursor-pointer"
             >
               <Check size={16} />
               <span>Commit to Map</span>
             </button>
             <button
               onClick={onCancel}
-              className="py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
+              className="py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 text-text-secondary hover:text-text-primary font-semibold text-xs transition-colors cursor-pointer"
             >
               Discard
             </button>

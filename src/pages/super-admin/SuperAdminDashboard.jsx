@@ -1,3 +1,5 @@
+import OrganizationIcon from '../../components/ui/OrganizationIcon';
+import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 
@@ -140,20 +142,13 @@ export default function SuperAdminDashboard() {
       setInvitingOrgId(null);
       setInviteEmail('');
       setInvitePassword('');
-      loadData();
+      await loadOrganizations();
     } catch (err) {
       setInviteError(err.message);
     } finally {
       setInviteLoading(false);
     }
   }
-
-  const orgTypeIcon = {
-    college: '🎓',
-    hospital: '🏥',
-    mall: '🛍️',
-    other: '🏢',
-  };
 
   if (loading) {
     return (
@@ -171,54 +166,21 @@ export default function SuperAdminDashboard() {
   }
 
   return (
-    <div className="page-container animate-fade-in">
-      {/* Header */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: '24px',
-        flexWrap: 'wrap',
-        gap: '16px',
-      }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700 }}>Super Admin</h1>
-          <p style={{ color: 'var(--color-text-secondary)' }}>
-            Manage all organizations and their admins
-          </p>
-        </div>
-        <span className="badge badge-purple">Super Admin</span>
-      </div>
-
-      {/* Stats */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-        gap: '16px',
-        marginBottom: '32px',
-      }}>
+    <main className="page-container manage">
+      <header>
+        <h1>Super Admin</h1>
+        <p>Manage organizations, maps, and admin access.</p>
+      </header>
+      <div className="org-counts">
         {[
-          { label: 'Organizations', value: organizations.length, icon: '🏛️' },
-          { label: 'Colleges', value: organizations.filter(o => o.type === 'college').length, icon: '🎓' },
-          { label: 'Hospitals', value: organizations.filter(o => o.type === 'hospital').length, icon: '🏥' },
-          { label: 'Malls', value: organizations.filter(o => o.type === 'mall').length, icon: '🛍️' },
-        ].map((stat) => (
-          <div key={stat.label} className="glass-card stat-card">
-            <div style={{ fontSize: '1.5rem', marginBottom: '8px' }}>{stat.icon}</div>
-            <div className="stat-value">{stat.value}</div>
-            <div className="stat-label">{stat.label}</div>
-          </div>
-        ))}
+          ['Organizations', organizations.length],
+          ['Colleges', organizations.filter(o => o.type === 'college').length],
+          ['Hospitals', organizations.filter(o => o.type === 'hospital').length],
+          ['Malls', organizations.filter(o => o.type === 'mall').length],
+        ].map(([label, value]) => <span key={label}><strong>{value}</strong> {label}</span>)}
       </div>
-
-      {/* Create Organization Header */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: '16px',
-      }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Organizations</h2>
+      <div className="section-heading">
+        <h2>Organizations</h2>
         <button
           className="btn-primary"
           style={{ padding: '8px 20px', fontSize: '0.85rem' }}
@@ -230,7 +192,7 @@ export default function SuperAdminDashboard() {
 
       {/* Create Form */}
       {showCreateForm && (
-        <div className="glass-card animate-slide-up" style={{ padding: '24px', marginBottom: '20px' }}>
+        <div className="surface-card" style={{ padding: '24px', marginBottom: '20px' }}>
           <h3 style={{ fontWeight: 600, marginBottom: '16px' }}>Create New Organization</h3>
 
           {formError && (
@@ -248,10 +210,10 @@ export default function SuperAdminDashboard() {
           )}
 
           <form onSubmit={handleCreateOrg}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+            <div className="form-pair">
               <div>
-                <label className="input-label">Organization Name</label>
-                <input
+                <label className="input-label" htmlFor="org-name">Organization Name</label>
+                <input id="org-name"
                   type="text"
                   className="input-field"
                   placeholder="AKNM Polytechnic"
@@ -261,27 +223,27 @@ export default function SuperAdminDashboard() {
                 />
               </div>
               <div>
-                <label className="input-label">Type</label>
-                <select
+                <label className="input-label" htmlFor="org-type">Type</label>
+                <select id="org-type"
                   className="input-field"
                   value={formData.type}
                   onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value }))}
                 >
-                  <option value="college">🎓 College</option>
-                  <option value="hospital">🏥 Hospital</option>
-                  <option value="mall">🛍️ Mall</option>
-                  <option value="other">🏢 Other</option>
+                  <option value="college">College</option>
+                  <option value="hospital">Hospital</option>
+                  <option value="mall">Mall</option>
+                  <option value="other">Other</option>
                 </select>
               </div>
             </div>
 
             <div style={{ marginBottom: '16px' }}>
-              <label className="input-label">URL Slug</label>
+              <label className="input-label" htmlFor="org-slug">URL Slug</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', whiteSpace: 'nowrap' }}>
                   indoornav.app/
                 </span>
-                <input
+                <input id="org-slug"
                   type="text"
                   className="input-field"
                   placeholder="aknm-polytechnic"
@@ -306,7 +268,7 @@ export default function SuperAdminDashboard() {
 
       {/* Invite Admin Modal */}
       {invitingOrgId && (
-        <div className="glass-card animate-slide-up" style={{ padding: '24px', marginBottom: '20px', borderColor: 'var(--color-accent-blue)' }}>
+        <div className="surface-card" style={{ padding: '24px', marginBottom: '20px', borderColor: 'var(--color-accent-blue)' }}>
           <h3 style={{ fontWeight: 600, marginBottom: '16px' }}>Invite Org Admin</h3>
 
           {inviteError && (
@@ -324,10 +286,10 @@ export default function SuperAdminDashboard() {
           )}
 
           <form onSubmit={handleInviteAdmin}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+            <div className="form-pair">
               <div>
-                <label className="input-label">Admin Email</label>
-                <input
+                <label className="input-label" htmlFor="invite-email">Admin Email</label>
+                <input id="invite-email"
                   type="email"
                   className="input-field"
                   placeholder="admin@org.com"
@@ -337,8 +299,8 @@ export default function SuperAdminDashboard() {
                 />
               </div>
               <div>
-                <label className="input-label">Initial Password</label>
-                <input
+                <label className="input-label" htmlFor="invite-password">Initial Password</label>
+                <input id="invite-password"
                   type="password"
                   className="input-field"
                   placeholder="••••••••"
@@ -373,54 +335,28 @@ export default function SuperAdminDashboard() {
 
       {/* Organizations List */}
       {organizations.length === 0 ? (
-        <div className="glass-card" style={{ padding: '48px', textAlign: 'center' }}>
-          <p style={{ fontSize: '2.5rem', marginBottom: '16px' }}>🏛️</p>
+        <div className="surface-card" style={{ padding: '48px', textAlign: 'center' }}>
           <p style={{ color: 'var(--color-text-secondary)' }}>
             No organizations yet. Create your first one above.
           </p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="org-rows">
           {organizations.map(org => (
-            <div key={org.id} className="glass-card" style={{
-              padding: '20px 24px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '16px',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                <span style={{
-                  fontSize: '1.5rem',
-                  width: '44px',
-                  height: '44px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: '12px',
-                  background: 'rgba(59, 130, 246, 0.1)',
-                  flexShrink: 0,
-                }}>
-                  {orgTypeIcon[org.type] || '🏢'}
-                </span>
-                <div>
-                  <h3 style={{ fontWeight: 600, marginBottom: '2px' }}>{org.name}</h3>
-                  <div style={{
-                    display: 'flex',
-                    gap: '12px',
-                    color: 'var(--color-text-muted)',
-                    fontSize: '0.8rem',
-                  }}>
-                    <span>/{org.slug}</span>
-                    <span>•</span>
-                    <span style={{ textTransform: 'capitalize' }}>{org.type}</span>
-                    <span>•</span>
-                    <span>{new Date(org.created_at).toLocaleDateString()}</span>
-                  </div>
+            <div key={org.id} className="org-row">
+              <OrganizationIcon type={org.type} />
+              <div>
+                <h3 className="font-semibold">{org.name}</h3>
+                <div className="org-meta">
+                  <span>/{org.slug}</span>
+                  <span>·</span>
+                  <span>{org.type}</span>
+                  <span>·</span>
+                  <span>{new Date(org.created_at).toLocaleDateString()}</span>
                 </div>
               </div>
-
-              <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+              <div className="org-actions">
+                <Link className="btn-secondary" to={'/admin?org='+org.id}>Map studio</Link>
                 <button
                   className="btn-secondary"
                   style={{ padding: '6px 14px', fontSize: '0.8rem' }}
@@ -443,6 +379,6 @@ export default function SuperAdminDashboard() {
           ))}
         </div>
       )}
-    </div>
+    </main>
   );
 }

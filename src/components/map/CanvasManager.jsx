@@ -1,3 +1,4 @@
+import { CATEGORY_LABELS, CATEGORY_COLORS } from '../../lib/theme';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Stage, Layer, Image as KonvaImage, Line, Circle, Group, Text, Shape, Arc, Rect } from 'react-konva';
 import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Check, Undo2, X, Trash2 } from 'lucide-react';
@@ -8,6 +9,7 @@ const NODE_STYLES = {
   stairs:    { fill: '#FED7AA', stroke: '#F97316', label: 'S' },
   lift:      { fill: '#DDD6FE', stroke: '#8B5CF6', label: 'L' },
   entrance:  { fill: '#FECACA', stroke: '#EF4444', label: 'E' },
+  ramp: { fill: '#dbd5e9', stroke: '#807296', label: 'R' },
   room_door: { fill: '#BBF7D0', stroke: '#10B981', label: 'D' },
 };
 
@@ -167,6 +169,7 @@ export default function CanvasManager({
   currentTool,
   onSwitchTool,
   nodeType = 'junction',
+  roomType = 'room',
   blueprintUrl,
   rooms = [],
   nodes = [],
@@ -600,8 +603,8 @@ export default function CanvasManager({
 
         const newRoom = {
           id: crypto.randomUUID(),
-          name: 'New Room',
-          category: 'other',
+          name: CATEGORY_LABELS[roomType] || 'Room',
+          category: roomType,
           shape_data: [minX, minY, maxX, minY, maxX, maxY, minX, maxY],
           color: null,
         };
@@ -738,8 +741,8 @@ export default function CanvasManager({
 
     const newRoom = {
       id: crypto.randomUUID(),
-      name: 'New Room',
-      category: 'other',
+      name: CATEGORY_LABELS[roomType] || 'Room',
+      category: roomType,
       shape_data: cleanedPts,
       color: null,
     };
@@ -752,7 +755,7 @@ export default function CanvasManager({
     if (onSwitchTool) {
       onSwitchTool('select');
     }
-  }, [currentRoomPts, rooms, onRoomsChange, onSelect, onSwitchTool]);
+  }, [roomType, currentRoomPts, rooms, onRoomsChange, onSelect, onSwitchTool]);
 
   // Undo the last drawn vertex point
   const undoLastRoomPoint = useCallback(() => {
@@ -1405,7 +1408,7 @@ export default function CanvasManager({
   return (
     <div
       ref={containerRef}
-      className="w-full h-full relative overflow-hidden select-none"
+      className="floor-drawing w-full h-full relative overflow-hidden select-none"
       style={{
         backgroundColor: THEME.background,
         cursor: getCursor(),
@@ -1415,10 +1418,10 @@ export default function CanvasManager({
     >
       {/* IN-PROGRESS ROOM DRAWING BANNER */}
       {currentRoomPts.length > 0 && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-[#0e0e18]/95 border border-blue-500/30 backdrop-blur-xl px-5 py-2.5 rounded-2xl shadow-2xl z-30 flex items-center gap-4 animate-fadeIn">
+        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-blue-500/30 px-5 py-2.5 rounded-2xl shadow-md z-30 flex items-center gap-4 animate-fadeIn">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
-            <span className="text-sm font-semibold text-white">
+            <span className="text-sm font-semibold text-text-primary">
               Drawing Room: {currentRoomPts.length / 2} points placed
             </span>
           </div>
@@ -1427,7 +1430,7 @@ export default function CanvasManager({
             {currentRoomPts.length >= 6 && (
               <button
                 onClick={finishRoomDrawing}
-                className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                className="bg-accent-blue hover:bg-blue-800 text-white text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
               >
                 <Check size={14} /> Finish Room
               </button>
@@ -1435,7 +1438,7 @@ export default function CanvasManager({
 
             <button
               onClick={undoLastRoomPoint}
-              className="bg-white/10 hover:bg-white/20 text-gray-200 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer"
+              className="bg-slate-50 hover:bg-slate-100 text-text-secondary text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer"
               title="Undo last point (Backspace)"
             >
               <Undo2 size={13} /> Undo Point
@@ -1443,7 +1446,7 @@ export default function CanvasManager({
 
             <button
               onClick={cancelRoomDrawing}
-              className="bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
+              className="bg-red-500/15 hover:bg-red-500/25 text-red-800 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
               title="Cancel drawing (Esc)"
             >
               <X size={13} /> Cancel
@@ -1454,10 +1457,10 @@ export default function CanvasManager({
 
       {/* IN-PROGRESS WALL DRAWING BANNER */}
       {currentWallPts.length > 0 && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-[#0e0e18]/95 border border-indigo-500/30 backdrop-blur-xl px-5 py-2.5 rounded-2xl shadow-2xl z-30 flex items-center gap-4 animate-fadeIn">
+        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-indigo-500/30 px-5 py-2.5 rounded-2xl shadow-md z-30 flex items-center gap-4 animate-fadeIn">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 animate-pulse" />
-            <span className="text-sm font-semibold text-white">
+            <span className="text-sm font-semibold text-text-primary">
               Drawing Wall Chain: Click next point, double-click or Esc to finish
             </span>
           </div>
@@ -1472,7 +1475,7 @@ export default function CanvasManager({
 
             <button
               onClick={() => setCurrentWallPts([])}
-              className="bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
+              className="bg-red-500/15 hover:bg-red-500/25 text-red-800 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
               title="Cancel drawing (Esc)"
             >
               <X size={13} /> Cancel
@@ -1494,11 +1497,11 @@ export default function CanvasManager({
           }}
           className="animate-fadeIn"
         >
-          <div className="flex items-center gap-1.5 bg-[#0f0f18]/95 border border-red-500/30 backdrop-blur-xl px-2.5 py-1 rounded-xl shadow-xl">
-            <span className="text-xs text-gray-200 font-medium">{selectedRoom.name}</span>
+          <div className="flex items-center gap-1.5 bg-white border border-red-500/30 px-2.5 py-1 rounded-xl shadow-xl">
+            <span className="text-xs text-text-secondary font-medium">{selectedRoom.name}</span>
             <button
               onClick={() => onDeleteSelected()}
-              className="p-1 text-red-400 hover:text-red-200 hover:bg-red-500/20 rounded-lg transition-all cursor-pointer"
+              className="p-1 text-red-800 hover:text-red-800 hover:bg-red-500/20 rounded-lg transition-all cursor-pointer"
               title="Delete Room (Del)"
             >
               <Trash2 size={14} />
@@ -1524,6 +1527,8 @@ export default function CanvasManager({
         scaleX={scale}
         scaleY={scale}
         onClick={handleStageClick}
+        onTap={handleStageClick}
+        onDblTap={handleStageDblClick}
         onDblClick={handleStageDblClick}
       >
         {/* 1. GRID LAYER */}
@@ -1540,7 +1545,7 @@ export default function CanvasManager({
         {layers.rooms !== false && (
           <Layer>
             {rooms.map((room) => {
-              const style = THEME.rooms[room.category] || THEME.rooms.other;
+              const style = THEME.rooms[room.category] || {fill:CATEGORY_COLORS[room.category] || THEME.rooms.other.fill,stroke:"#9da99b"};
               const isSelected =
                 selection.id === room.id || selection.ids?.has(room.id);
               const shapeData =
@@ -1865,7 +1870,7 @@ export default function CanvasManager({
               selection.id === edge.id || selection.ids?.has(edge.id);
 
             return (
-              <Group key={edge.id} onClick={(e) => handleEdgeClick(e, edge.id)}>
+              <Group key={edge.id} onClick={(e) => handleEdgeClick(e, edge.id)} onTap={(e)=>handleEdgeClick(e,edge.id)}>
                 <Line
                   points={[n1.x, n1.y, n2.x, n2.y]}
                   stroke={isSelected ? THEME.path.selectedOutline : THEME.path.outline}
@@ -2332,35 +2337,35 @@ export default function CanvasManager({
       </Stage>
 
       {/* Floating Bottom Viewport Controls */}
-      <div className="absolute bottom-5 right-5 flex items-center gap-1.5 bg-[#0d0d14]/90 backdrop-blur-xl border border-white/10 rounded-2xl p-1.5 shadow-2xl z-20 select-none">
+      <div className="absolute bottom-5 right-5 flex items-center gap-1.5 bg-white border border-border rounded-2xl p-1.5 shadow-md z-20 select-none">
         <button
           onClick={() => zoomAtPointer(scale / 1.2)}
-          className="p-2 text-gray-300 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
           title="Zoom Out (-)"
         >
           <ZoomOut size={16} />
         </button>
 
-        <span className="text-xs font-semibold px-2 text-gray-300 min-w-[52px] text-center font-mono">
+        <span className="text-xs font-semibold px-2 text-text-secondary min-w-[52px] text-center font-mono">
           {Math.round(scale * 100)}%
         </span>
 
         <button
           onClick={() => zoomAtPointer(scale * 1.2)}
-          className="p-2 text-gray-300 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
           title="Zoom In (+)"
         >
           <ZoomIn size={16} />
         </button>
 
-        <div className="w-px h-5 bg-white/10 mx-0.5" />
+        <div className="w-px h-5 bg-slate-50 mx-0.5" />
 
         <button
           onClick={() => {
             setScale(1);
             setPosition({ x: 0, y: 0 });
           }}
-          className="p-2 text-gray-400 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
           title="Reset View (100%)"
         >
           <RotateCcw size={15} />
@@ -2368,7 +2373,7 @@ export default function CanvasManager({
 
         <button
           onClick={handleFitToScreen}
-          className="p-2 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-xl transition-all cursor-pointer flex items-center gap-1 text-xs font-medium"
+          className="p-2 text-blue-800 hover:text-blue-800 hover:bg-blue-500/10 rounded-xl transition-all cursor-pointer flex items-center gap-1 text-xs font-medium"
           title="Fit Map to Screen"
         >
           <Maximize2 size={15} />
@@ -2377,17 +2382,17 @@ export default function CanvasManager({
       </div>
 
       {/* Helper Bar */}
-      <div className="absolute bottom-5 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-md text-gray-300 text-xs px-4 py-2 rounded-full border border-white/10 pointer-events-none z-10 flex items-center gap-3">
+      <div className="floor-shortcuts absolute bottom-5 left-1/2 -translate-x-1/2 bg-white text-text-secondary text-xs px-4 py-2 rounded-full border border-border pointer-events-none z-10 flex items-center gap-3">
         <span>
-          <strong className="text-white">Space+Drag</strong> or <strong className="text-white">Middle-Click</strong> to Pan
+          <strong className="text-text-primary">Space+Drag</strong> or <strong className="text-text-primary">Middle-Click</strong> to Pan
         </span>
         <span>•</span>
         <span>
-          <strong className="text-white">Click room</strong> to Select
+          <strong className="text-text-primary">Click room</strong> to Select
         </span>
         <span>•</span>
         <span>
-          <strong className="text-white">Delete / Backspace</strong> to Remove
+          <strong className="text-text-primary">Delete / Backspace</strong> to Remove
         </span>
       </div>
     </div>

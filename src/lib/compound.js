@@ -1,0 +1,281 @@
+import { findClosestNodeToRoom, findMultiFloorPath } from './pathfinding.js';
+import { projectPointToSegment } from './positioning.js';
+
+const catalog = [
+  ['building', 'Building', 'area', '#c7b598'],
+  ['road', 'Road', 'line', '#8c9396'],
+  ['footpath', 'Footpath', 'line', '#c7985b'],
+  ['crossing', 'Pedestrian crossing', 'line', '#7c6350'],
+  ['parking', 'Parking', 'area', '#b8c8d9'],
+  ['accessible_parking', 'Accessible parking', 'area', '#9cbfd3'],
+  ['park', 'Park', 'area', '#a2c995'],
+  ['garden', 'Garden', 'area', '#86b99a'],
+  ['plaza', 'Plaza', 'area', '#dcc9ae'],
+  ['sports', 'Sports field', 'area', '#99c6a6'],
+  ['water', 'Pond or lake', 'area', '#9fcdd6'],
+  ['tree', 'Tree', 'point', '#49815c'],
+  ['gate', 'Gate', 'point', '#98674f'],
+  ['entrance', 'Building entrance', 'point', '#2a7771'],
+  ['bus_stop', 'Bus stop', 'point', '#647eb3'],
+  ['bike_rack', 'Bicycle parking', 'point', '#537b88'],
+  ['dropoff', 'Drop-off', 'point', '#956a78'],
+  ['bench', 'Bench', 'point', '#986a48'],
+  ['toilet', 'Public toilet', 'point', '#6c78a4'],
+  ['drinking_water', 'Drinking water', 'point', '#4188a1'],
+  ['assembly', 'Assembly point', 'point', '#599367'],
+  ['information', 'Information desk', 'point', '#666e9e'],
+];
+export const featureTypes = Object.fromEntries(
+  catalog.map(([key, label, shape, color]) => [key, { label, shape, color }]),
+);
+export const isWalkway = (kind) => kind === 'footpath' || kind === 'crossing';
+export const groundFloor = (floors) =>
+  floors.find((f) => f.level === 0) ||
+  [...floors].sort((a, b) => Math.abs(a.level) - Math.abs(b.level) || b.level - a.level)[0];
+export const outsideId = (compound, [x, y]) => compound + '/' + x + '/' + y;
+export const outdoorLayer = (id) => 'grounds/' + id;
+
+export function closestVertex(point, points, radius = Infinity) {
+  let closest = null;
+  for (const p of points) {
+    const distance = Math.hypot(p[0] - point[0], p[1] - point[1]);
+    if (distance <= radius) {
+      closest = p;
+      radius = distance;
+    }
+  }
+  return closest;
+}
+
+export function snapToWalkway(point, walkways, radius) {
+  const vertex = closestVertex(
+    point,
+    walkways.flatMap((f) => f.points),
+    radius,
+  );
+  if (vertex) return vertex;
+  let nearest = null;
+  for (const f of walkways) {
+    for (let i = 1; i < f.points.length; i++) {
+      const p = projectPointToSegment(...point, ...f.points[i - 1], ...f.points[i]);
+      if (p.dist <= radius) {
+        nearest = [p.x, p.y].map((n) => Math.round(n * 1000) / 1000);
+        radius = p.dist;
+      }
+    }
+  }
+  return nearest;
+}
+
+// Split a pedestrian segment at explicitly placed junctions and access points.
+// Two lines crossing on screen can be at different heights, so a crossing
+// becomes walkable only if the mapper places a vertex at that intersection.
+function addOutdoorGraph(features, nodes, edges) {
+  const anchors = new Map();
+  for (const f of features) {
+    if (!anchors.has(f.compound_id)) anchors.set(f.compound_id, new Map());
+    const points = isWalkway(f.kind)
+      ? f.points
+      : [f.access_point || (featureTypes[f.kind]?.shape === 'point' && f.points[0])].filter(
+          Boolean,
+        );
+    for (const p of points) anchors.get(f.compound_id).set(outsideId(f.compound_id, p), p);
+  }
+  for (const f of features.filter((f) => isWalkway(f.kind))) {
+    const anchorPoints = anchors.get(f.compound_id);
+    for (let i = 1; i < f.points.length; i++) {
+      const [ax, ay] = f.points[i - 1],
+        [bx, by] = f.points[i];
+      const stops = [];
+      for (const [id, [x, y]] of anchorPoints) {
+        if (
+          x < Math.min(ax, bx) - 0.001 ||
+          x > Math.max(ax, bx) + 0.001 ||
+          y < Math.min(ay, by) - 0.001 ||
+          y > Math.max(ay, by) + 0.001
+        )
+          continue;
+        const p = projectPointToSegment(x, y, ax, ay, bx, by);
+        if (p.dist > 0.001) continue;
+        nodes.set(id, { id, x, y, floor_id: outdoorLayer(f.compound_id), label: f.name });
+        stops.push({ id, t: p.t });
+      }
+      stops.sort((a, b) => a.t - b.t);
+      for (let j = 1; j < stops.length; j++)
+        edges.push({
+          from_node: stops[j - 1].id,
+          to_node: stops[j].id,
+          weight: (stops[j].t - stops[j - 1].t) * Math.hypot(bx - ax, by - ay),
+        });
+    }
+  }
+}
+
+export function makeVenue(bundle) {
+  const { compounds = [], features = [], buildings = [], floors = [], rooms = [] } = bundle;
+  const levels = [
+    ...floors.map((f) => ({
+      ...f,
+      name: buildings.find((b) => b.id === f.building_id)?.name + ' · ' + f.name,
+    })),
+    ...compounds.map((c) => ({ id: outdoorLayer(c.id), name: c.name })),
+  ];
+  const nodes = new Map((bundle.nodes || []).map((n) => [n.id, n]));
+  const edges = [...(bundle.edges || [])];
+  const connectors = [...(bundle.floorConnectors || [])];
+  const places = [];
+  const buildingName = (id) => buildings.find((b) => b.id === id)?.name || 'Building';
+  addOutdoorGraph(features, nodes, edges);
+  for (const f of features) {
+    const info = featureTypes[f.kind];
+    if (!info) continue;
+    const access = f.access_point || (info.shape !== 'area' && f.points[0]);
+    let nodeId = access && outsideId(f.compound_id, access);
+    if (!nodes.has(nodeId)) nodeId = null;
+    if (f.kind === 'entrance' && nodeId && nodes.has(f.entrance_node_id)) {
+      connectors.push({ node_a: nodeId, node_b: f.entrance_node_id, type: 'entrance', weight: 1 });
+    }
+    places.push({
+      id: f.id,
+      name: f.name,
+      category: info.label,
+      layer: outdoorLayer(f.compound_id),
+      detail: compounds.find((c) => c.id === f.compound_id)?.name,
+      nodeId,
+      feature: f,
+    });
+  }
+  for (const place of places.filter((p) => p.feature.kind === 'building' && !p.nodeId)) {
+    place.nodeId = places.find(
+      (p) =>
+        p.feature.kind === 'entrance' &&
+        p.feature.building_id === place.feature.building_id &&
+        p.layer === place.layer &&
+        p.nodeId,
+    )?.nodeId;
+  }
+  for (const room of rooms) {
+    const floor = floors.find((f) => f.id === room.floor_id);
+    if (!floor) continue;
+    const node =
+      nodes.get(room.access_node_id) ||
+      findClosestNodeToRoom(
+        room,
+        (bundle.nodes || []).filter((n) => n.floor_id === floor.id),
+      );
+    places.push({
+      id: room.id,
+      name: room.name,
+      category: room.category,
+      detail: buildingName(floor.building_id) + ' · ' + floor.name,
+      layer: floor.id,
+      nodeId: node?.id,
+      room,
+    });
+  }
+  for (const n of bundle.nodes || []) {
+    const name =
+      n.label || { stairs: 'Staircase', lift: 'Lift', ramp: 'Ramp', entrance: 'Entrance' }[n.type];
+    const floor = floors.find((f) => f.id === n.floor_id);
+    if (name && floor)
+      places.push({
+        id: n.id,
+        name,
+        category: n.type,
+        layer: n.floor_id,
+        nodeId: n.id,
+        detail: buildingName(floor.building_id) + ' · ' + floor.name,
+      });
+  }
+  for (const building of buildings) {
+    if (features.some((f) => f.kind === 'building' && f.building_id === building.id)) continue;
+    const floor = groundFloor(floors.filter((f) => f.building_id === building.id));
+    if (floor)
+      places.push({
+        id: building.id,
+        name: building.name,
+        category: 'Building',
+        layer: floor.id,
+        detail: floor.name,
+        nodeId: (bundle.nodes || []).find((n) => n.type === 'entrance' && n.floor_id === floor.id)
+          ?.id,
+      });
+  }
+  return { places, nodes: [...nodes.values()], edges, connectors, levels };
+}
+
+export function pinOnNetwork(venue, layer, point, radius) {
+  const nodes = new Map(venue.nodes.filter((n) => n.floor_id === layer).map((n) => [n.id, n]));
+  let best = null;
+  for (const edge of venue.edges) {
+    const a = nodes.get(edge.from_node),
+      b = nodes.get(edge.to_node);
+    if (!a || !b) continue;
+    const p = projectPointToSegment(point[0], point[1], a.x, a.y, b.x, b.y);
+    if (p.dist > radius || (best && best.dist <= p.dist)) continue;
+    if (p.t === 0 || p.t === 1) {
+      best = { nodeId: p.t === 0 ? a.id : b.id, layer, dist: p.dist, name: 'Map pin' };
+    } else {
+      const nodeId = 'pin/' + layer + '/' + a.id + '/' + b.id + '/' + p.t;
+      best = {
+        nodeId,
+        layer,
+        dist: p.dist,
+        name: 'Map pin',
+        pin: { id: nodeId, floor_id: layer, x: p.x, y: p.y },
+        edge,
+        t: p.t,
+      };
+    }
+  }
+  return best;
+}
+
+export function routeVenue(venue, from, to, stepFree = false) {
+  if (!from?.nodeId || !to?.nodeId) return null;
+  const nodes = [...venue.nodes],
+    edges = [...venue.edges];
+  for (const p of [from, to]) {
+    if (!p.pin || nodes.some((n) => n.id === p.nodeId)) continue;
+    nodes.push(p.pin);
+    edges.push(
+      { from_node: p.edge.from_node, to_node: p.nodeId, weight: p.edge.weight * p.t },
+      { from_node: p.nodeId, to_node: p.edge.to_node, weight: p.edge.weight * (1 - p.t) },
+    );
+  }
+  if (from.pin && to.pin && from.edge === to.edge && from.nodeId !== to.nodeId)
+    edges.push({
+      from_node: from.nodeId,
+      to_node: to.nodeId,
+      weight: Math.abs(from.t - to.t) * from.edge.weight,
+    });
+  const connectors = stepFree
+    ? venue.connectors.filter((c) => c.type !== 'stairs')
+    : venue.connectors;
+  const walkableNodes = stepFree ? nodes.filter((n) => n.type !== 'stairs') : nodes;
+  const route = findMultiFloorPath({
+    startId: from.nodeId,
+    endId: to.nodeId,
+    nodes: walkableNodes,
+    edges,
+    floors: venue.levels,
+    floorConnectors: connectors,
+    pixelsPerMeter: 1,
+  });
+  if (!route) return null;
+  for (const segment of route.floorSegments) {
+    const level = venue.levels.find((v) => v.id === segment.floorId);
+    const metresPerUnit = segment.floorId.startsWith('grounds/')
+      ? 1
+      : level?.real_width_m / level?.map_width;
+    if (!metresPerUnit) continue;
+    segment.metres = Math.round(
+      segment.nodes.reduce(
+        (sum, n, i, all) =>
+          i ? sum + Math.hypot(n.x - all[i - 1].x, n.y - all[i - 1].y) * metresPerUnit : sum,
+        0,
+      ),
+    );
+  }
+  return route;
+}

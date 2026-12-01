@@ -7,6 +7,10 @@ import { VitePWA } from 'vite-plugin-pwa'
 export default defineConfig({
   server: {
     host: true,
+    port: 3000,
+    strictPort: true,
+    // Windows editors write to /mnt/c outside WSL's native file watcher.
+    watch: { usePolling: Boolean(process.env.WSL_DISTRO_NAME), interval: 400 },
   },
   plugins: [
     react(),
@@ -18,8 +22,8 @@ export default defineConfig({
         name: 'IndoorNav — Indoor Navigation',
         short_name: 'IndoorNav',
         description: 'Indoor Navigation for Campuses, Hospitals, and Malls',
-        theme_color: '#0a0a0f',
-        background_color: '#0a0a0f',
+        theme_color: '#ffffff',
+        background_color: '#f7f8fa',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
