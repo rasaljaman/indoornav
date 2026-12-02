@@ -1,3 +1,5 @@
+import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
+import WalkCalibration from '../../components/map/WalkCalibration';
 import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -20,7 +22,7 @@ import {
   pinOnNetwork,
   routeVenue,
 } from '../../lib/compound';
-import { PositionTracker } from '../../lib/positioning';
+import { trackingMessages, PositionTracker, mapBearing } from '../../lib/positioning';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -48,7 +50,8 @@ function VenueView({ slug }) {
     [live, setLive] = useState(null),
     [tracking, setTracking] = useState(false);
   const [searchGroup, setSearchGroup] = useState('All');
-  const [stride, setStride] = useState(0.7);
+  const [alignment, setAlignment] = useState(null);
+  const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
   useEffect(() => listenNetworkStatus(setOnline), []);
   useEffect(() => {
@@ -70,7 +73,9 @@ function VenueView({ slug }) {
   }, [slug]);
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
   const anchorAt = useCallback((n) => {
-    setAnchor(n);
+    setAnchor({...n});
+    setTracking(false);
+    setAlignment(null);
     setLive(null);
     setLayer(n.floor_id);
     setSelected(null);
@@ -97,19 +102,17 @@ function VenueView({ slug }) {
     if (!anchor || !data) return;
     const floor = getFloorDataFromOrgData(data, anchor.floor_id);
     const t = new PositionTracker({
+      constrainToGraph: true,
       nodes: floor.nodes,
       edges: floor.edges,
       pixelsPerMeter: floor.floor.real_width_m
         ? floor.floor.map_width / floor.floor.real_width_m
-        : 35,
+        : 1,
     });
     tracker.current = t;
     const unsub = t.onUpdate((p) => setLive({ ...p, floor_id: anchor.floor_id }));
-    t.reanchor(anchor.x, anchor.y);
-    if (!PositionTracker.isPermissionNeeded()) {
-      t.start();
-      setTracking(true);
-    } else setTracking(false);
+    t.reanchor(anchor.x, anchor.y, anchor.id);
+    setTracking(false);
     return () => {
       t.stop();
       unsub();
@@ -206,15 +209,31 @@ function VenueView({ slug }) {
   const endpoint = (p) => p?.pin || venue?.nodes.find((n) => n.id === p?.nodeId);
   const end = endpoint(to);
   const endFloor = floors.find(f=>f.id===end?.floor_id);
+  const anchorFloor = floors.find(f => f.id === anchor?.floor_id);
+  const anchorDirections = useMemo(() => {
+    if (!anchor || !data) return [];
+    const directions = [];
+    for (const e of data.edges) {
+      const id = e.from_node === anchor.id ? e.to_node : e.to_node === anchor.id ? e.from_node : null;
+      if (!id) continue;
+      const n = data.nodes.find(n => n.id === id && n.floor_id === anchor.floor_id);
+      if (!n || (n.x === anchor.x && n.y === anchor.y)) continue;
+      const angle = Math.round(mapBearing(anchor,n)) % 360;
+      directions.push({angle,label:n.label || (['Up','Upper right','Right','Lower right','Down','Lower left','Left','Upper left'][Math.round(angle/45)%8] + ' · ' + angle + '°')});
+    }
+    return directions;
+  },[anchor,data]);
   const arrival =
     anchor &&
     live &&
     end &&
     route &&
+    (live.nodeId === end.id || live.edgeNodes?.includes(end.id) ||
+      (to?.pin && (to.pin.edgeNodes.includes(live.nodeId) || to.pin.edgeNodes.every(id => live.edgeNodes?.includes(id))))) &&
     live.floor_id === end.floor_id &&
     Math.hypot(live.x - end.x, live.y - end.y) <
       (endFloor?.real_width_m
-        ? (endFloor.map_width / endFloor.real_width_m) * 1.2
+        ? (endFloor.map_width / endFloor.real_width_m) * stride / 2
         : 20);
   if (!data)
     return (
@@ -497,41 +516,25 @@ function VenueView({ slug }) {
             </section>
           )}
           {anchor && (
-            <details>
-              <summary>Walking position · {layerName(anchor.floor_id)}</summary>
-              <div className="atlas-inline">
-                {!tracking && (
-                  <button
-                    onClick={async () => {
-                      const p = await PositionTracker.requestPermission();
-                      if (p.granted) {
-                        tracker.current?.start();
-                        setTracking(true);
-                      } else
-                        setNotice(
-                          'Motion permission was declined. Scan a QR sign to update your location.',
-                        );
-                    }}
-                  >
-                    Enable motion tracking
-                  </button>
-                )}
-                <label>
-                  Step length (m)
-                  <input
-                    type="number"
-                    step=".05"
-                    min=".2"
-                    max="1.5"
-                    value={stride}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (n >= 0.2 && n <= 1.5) setStride(n);
-                    }}
-                  />
-                </label>
-                <small>{live?.stepCount || 0} steps</small>
-              </div>
+            <section className="visitor-tracking">
+              <h2>Walking position · {layerName(anchor.floor_id)}</h2>
+              {!tracking ? <>
+                <WalkCalibration angle={alignment} onAngle={setAlignment} stride={stride} onStride={setStride} directions={anchorDirections} />
+                <button className="atlas-primary" disabled={alignment === null || !anchorFloor?.real_width_m || !anchorFloor?.map_width || !anchorDirections.length}
+                  onClick={async () => {
+                    const t = tracker.current;
+                    const permission = await PositionTracker.requestPermission();
+                    if (!t || t !== tracker.current) return;
+                    if (!permission.granted) { setNotice('Motion sensors are unavailable. Check Chrome motion access and use HTTPS, or scan a QR at each stop.'); return; }
+                    t.reset(anchor.x,anchor.y,alignment,anchor.id);
+                    t.start();
+                    setTracking(true);
+                    setNotice('');
+                  }}>Align and start walking</button>
+                {(!anchorFloor?.real_width_m || !anchorFloor?.map_width || !anchorDirections.length) && <p>This QR fixes your location. Walking updates need a measured floor and a connected corridor.</p>}
+              </> : <p role="status">{trackingMessages[live?.status]} · {live?.stepCount || 0} steps
+                <button onClick={() => setScanner(true)}>Scan to re-anchor</button>
+              </p>}
               <details>
                 <summary>Simulate movement</summary>
                 <div className="atlas-row">
@@ -540,7 +543,7 @@ function VenueView({ slug }) {
                   <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
                 </div>
               </details>
-            </details>
+            </section>
           )}
         </div>
       </div>

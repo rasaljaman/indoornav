@@ -665,8 +665,7 @@ function FloorEditor() {
   // Commit Walk-to-Draw path capture: creates new nodes & weighted edges and pushes to history
   const handleCommitWalkPath = ({
     waypoints = [],
-    rawTrail = [],
-    correctedTrail = null,
+    closeLoop = false,
     snappedEndNode = null,
     startAnchor = null,
   }) => {
@@ -687,6 +686,11 @@ function FloorEditor() {
         }
       }
 
+      if (i === waypoints.length - 1 && closeLoop && nodeSequence.length) {
+        nodeSequence.push(nodeSequence[0]);
+        continue;
+      }
+
       // If last waypoint snapped to an existing node, reuse it
       if (i === waypoints.length - 1 && snappedEndNode) {
         const existingEnd = nodes.find((n) => n.id === snappedEndNode.id) || snappedEndNode;
@@ -697,8 +701,8 @@ function FloorEditor() {
       const newNode = {
         id: crypto.randomUUID(),
         floor_id: floorId,
-        x: Math.round(wp.x),
-        y: Math.round(wp.y),
+        x: wp.x,
+        y: wp.y,
         type: wp.type || 'junction',
       };
       createdNodes.push(newNode);
@@ -707,7 +711,7 @@ function FloorEditor() {
 
     // Generate edges connecting consecutive nodes in sequence
     const createdEdges = [];
-    const ppm = pixelsPerMeter > 1 ? pixelsPerMeter : 1;
+    const ppm = pixelsPerMeter > 0 ? pixelsPerMeter : 1;
 
     for (let i = 0; i < nodeSequence.length - 1; i++) {
       const na = nodeSequence[i];
@@ -1024,7 +1028,7 @@ function FloorEditor() {
           snappedEndNode: walkSnappedEndNode,
         }}
         onWalkAnchorSelect={(anchor) => {
-          setWalkStartAnchor(anchor);
+          if (walkPhase === 'setup') setWalkStartAnchor(anchor);
         }}
       />
 
@@ -1129,6 +1133,7 @@ function FloorEditor() {
         startAnchor={walkStartAnchor}
         facingAngle={walkFacingAngle}
         onSetFacingAngle={setWalkFacingAngle}
+        calibrated={floorData?.real_width_m > 0 && floorData?.map_width > 0}
         pixelsPerMeter={pixelsPerMeter}
         existingNodes={nodes}
         onUpdateTrail={(trail, wps, pos, heading, extra) => {

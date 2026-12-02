@@ -1,16 +1,4 @@
 /**
- * Positioning & Dead-Reckoning Engine
- * 
- * Provides:
- * 1. Step detection from accelerometer (linear acceleration peak detection with ~300ms debounce).
- * 2. Heading sensor fusion via complementary filter (gyro yaw rate integration + ~1% compass pull).
- * 3. Dead reckoning forward projection (step length in meters converted to map pixels).
- * 4. Orthogonal edge-snapping onto the corridor graph (from nodes & edges).
- * 5. Silent re-anchoring on QR code scans.
- * 6. iOS and Android permission detection and request flows.
- */
-
-/**
  * Calculates the orthogonal projection of point P(px, py) onto line segment AB.
  * Returns the closest point on the segment and the Euclidean distance.
  */
@@ -42,7 +30,7 @@ export function snapToCorridorGraph(px, py, nodes = [], edges = []) {
     return { x: px, y: py, edge: null, distance: 0 };
   }
 
-  const nodesMap = new Map(nodes.map(n => [n.id, n]));
+  const nodesMap = new Map(nodes.map((n) => [n.id, n]));
   let closestPoint = null;
   let minDistance = Infinity;
   let matchedEdge = null;
@@ -77,446 +65,377 @@ export function snapToCorridorGraph(px, py, nodes = [], edges = []) {
     x: closestPoint ? closestPoint.x : px,
     y: closestPoint ? closestPoint.y : py,
     edge: matchedEdge,
-    distance: minDistance
+    distance: minDistance,
   };
 }
 
+const radians = (degrees) => (degrees * Math.PI) / 180;
+const wrap = (degrees) => ((degrees % 360) + 360) % 360;
+const bearing = (a, b) => wrap((Math.atan2(b.x - a.x, a.y - b.y) * 180) / Math.PI);
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+export const trackingMessages = {
+  waiting: 'Waiting for phone motion and direction readings…',
+  missing:
+    'Sensor readings are missing. Check motion access in your browser or scan a QR to fix your position.',
+  ready: 'Sensors active · position estimated between anchors.',
+  'off-path':
+    'No connected corridor matches that direction. Check your facing direction or scan the nearest QR.',
+  paused: 'Tracking paused while the screen was hidden. Return to a known point before continuing.',
+};
+
 export class PositionTracker {
-  constructor(options = {}) {
-    this.stepLengthMeters = options.stepLengthMeters || 0.7; // ~0.7m default
-    this.pixelsPerMeter = options.pixelsPerMeter || 35; // Map scale
-    this.debounceMs = options.debounceMs || 300; // Min time between steps
-    this.stepThreshold = options.stepThreshold || 1.4; // Acceleration peak threshold in m/s^2
-    this.compassPullFactor = options.compassPullFactor || 0.01; // ~1% compass correction
-
-    // Graph data for snapping
-    this.nodes = options.nodes || [];
-    this.edges = options.edges || [];
-
-    // State
-    this.rawPosition = { x: 0, y: 0 };
-    this.snappedPosition = { x: 0, y: 0 };
-    this.heading = 0; // Fused heading in degrees [0, 360) clockwise from North
-    this.compassHeading = 0;
-    this.stepCount = 0;
-    this.isTracking = false;
-    this.hasInitialPosition = false;
-
-    // Internal sensor fusion state
-    this.lastStepTime = 0;
-    this.lastMotionTime = null;
-    this.lastMag = 0;
-    this.isPeak = false;
-
-    // Listeners
+  constructor({
+    nodes = [],
+    edges = [],
+    pixelsPerMeter = 35,
+    stepLengthMeters = 0.7,
+    constrainToGraph = false,
+  } = {}) {
+    this.pixelsPerMeter = pixelsPerMeter;
+    this.stepLengthMeters = stepLengthMeters;
+    this.constrainToGraph = constrainToGraph || edges.length > 0;
     this.listeners = new Set();
-
-    // Bound event handlers
+    this.updateGraph(nodes, edges);
+    this.reset();
+    this.hasInitialPosition = false;
     this.handleDeviceMotion = this.handleDeviceMotion.bind(this);
     this.handleDeviceOrientation = this.handleDeviceOrientation.bind(this);
+    this.onVisibility = () => {
+      if (document.hidden) {
+        this.stop();
+        this.status = 'paused';
+        this.notifyUpdate();
+      }
+    };
   }
 
-  /**
-   * Check if running on iOS where permissions require explicit user gesture
-   */
   static isPermissionNeeded() {
     return (
       typeof window !== 'undefined' &&
-      typeof window.DeviceMotionEvent !== 'undefined' &&
-      typeof window.DeviceMotionEvent.requestPermission === 'function'
+      [window.DeviceMotionEvent, window.DeviceOrientationEvent].some(
+        (api) => typeof api?.requestPermission === 'function',
+      )
     );
   }
 
-  /**
-   * Request device motion and orientation permissions (required on iOS 13+)
-   */
   static async requestPermission() {
-    if (!PositionTracker.isPermissionNeeded()) {
-      return { granted: true };
-    }
-
+    if (!window.isSecureContext || !window.DeviceMotionEvent) return { granted: false };
     try {
-      let motionGranted = false;
-      let orientationGranted = false;
-
-      if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
-        const res = await window.DeviceMotionEvent.requestPermission();
-        motionGranted = res === 'granted';
-      } else {
-        motionGranted = true;
-      }
-
-      if (
-        typeof window.DeviceOrientationEvent !== 'undefined' &&
-        typeof window.DeviceOrientationEvent.requestPermission === 'function'
-      ) {
-        const res = await window.DeviceOrientationEvent.requestPermission();
-        orientationGranted = res === 'granted';
-      } else {
-        orientationGranted = true;
-      }
-
-      return {
-        granted: motionGranted && orientationGranted,
-        motionGranted,
-        orientationGranted
-      };
-    } catch (err) {
-      console.warn('Motion permission request failed or rejected:', err);
-      return { granted: false, error: err };
+      const results = await Promise.all(
+        [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((api) =>
+          typeof api?.requestPermission === 'function' ? api.requestPermission() : 'granted',
+        ),
+      );
+      return { granted: results.every((value) => value === 'granted') };
+    } catch {
+      return { granted: false };
     }
   }
 
-  /**
-   * Set or update corridor graph nodes & edges
-   */
-  updateGraph(nodes = [], edges = []) {
+  updateGraph(nodes, edges) {
     this.nodes = nodes;
-    this.edges = edges;
-  }
-
-  /**
-   * Set pixels-per-meter scale factor
-   */
-  setPixelsPerMeter(ppm) {
-    if (ppm && ppm > 0) {
-      this.pixelsPerMeter = ppm;
+    this.neighbours = new Map(nodes.map((n) => [n.id, []]));
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    for (const edge of edges) {
+      const a = byId.get(edge.from_node),
+        b = byId.get(edge.to_node);
+      if (!a || !b || distance(a, b) < 0.001) continue;
+      this.neighbours.get(a.id).push(b);
+      this.neighbours.get(b.id).push(a);
     }
   }
-
-  /**
-   * Set step length in meters
-   */
-  setStepLength(meters) {
-    if (meters && meters > 0) {
-      this.stepLengthMeters = meters;
-    }
+  setPixelsPerMeter(value) {
+    if (value > 0) this.pixelsPerMeter = value;
+  }
+  setStepLength(value) {
+    if (value > 0) this.stepLengthMeters = value;
   }
 
-  /**
-   * Silent re-anchoring: Set exact coordinates (e.g. from a QR scan),
-   * resetting step-based drift without visual jump.
-   */
-  reanchor(x, y) {
+  reset(x = 0, y = 0, heading = 0, nodeId = null) {
+    this.stepCount = 0;
+    this.heading = wrap(heading);
+    this.sensorOrigin = null;
+    this.mapOrigin = this.heading;
+    this.orientationSource = null;
+    this.lastOrientation = null;
+    this.lastMotion = null;
+    this.lastStep = -Infinity;
+    this.lastSignal = 0;
+    this.reportedHeading = this.heading;
+    this.peakTime = null;
+    this.gravityBaseline = null;
+    this.lastAccelerationAt = null;
+    this.hasBearing = false;
+    this.status = 'waiting';
+    this.reanchor(x, y, nodeId);
+  }
+
+  reanchor(x, y, nodeId = null) {
     this.rawPosition = { x, y };
     this.snappedPosition = { x, y };
+    this.node = this.nodes.find((n) => (nodeId ? n.id === nodeId : distance(n, { x, y }) < 0.001));
+    this.edge = null;
     this.hasInitialPosition = true;
     this.notifyUpdate();
   }
 
-  /**
-   * Subscribe to position & heading updates
-   * callback receives { x, y, rawX, rawY, heading, stepCount }
-   */
   onUpdate(callback) {
     this.listeners.add(callback);
     return () => this.listeners.delete(callback);
   }
 
   notifyUpdate() {
-    const payload = {
-      x: this.snappedPosition.x,
-      y: this.snappedPosition.y,
+    this.reportedHeading = this.heading;
+    const state = {
+      ...this.snappedPosition,
       rawX: this.rawPosition.x,
       rawY: this.rawPosition.y,
       heading: this.heading,
-      compassHeading: this.compassHeading,
-      stepCount: this.stepCount
+      stepCount: this.stepCount,
+      status: this.status,
+      edgeNodes: this.edge?.map((n) => n.id),
+      nodeId: this.node?.id,
     };
-    for (const cb of this.listeners) {
-      try {
-        cb(payload);
-      } catch (err) {
-        console.error('Error in position listener:', err);
-      }
-    }
+    for (const cb of this.listeners) cb(state);
   }
 
-  /**
-   * Start listening to device motion & orientation
-   */
   start() {
     if (this.isTracking || typeof window === 'undefined') return;
-
-    this.lastMotionTime = performance.now();
-    window.addEventListener('devicemotion', this.handleDeviceMotion, true);
-
-    // Some Android devices fire deviceorientationabsolute for true North
-    if ('ondeviceorientationabsolute' in window) {
-      window.addEventListener('deviceorientationabsolute', this.handleDeviceOrientation, true);
-    } else {
-      window.addEventListener('deviceorientation', this.handleDeviceOrientation, true);
-    }
-
     this.isTracking = true;
+    this.lastMotion = null;
+    window.addEventListener('devicemotion', this.handleDeviceMotion);
+    window.addEventListener('deviceorientation', this.handleDeviceOrientation);
+    window.addEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.sensorTimer = window.setInterval(() => {
+      if (
+        (!this.hasBearing ||
+          this.lastAccelerationAt === null ||
+          performance.now() - this.lastAccelerationAt > 3000) &&
+        this.status !== 'missing'
+      ) {
+        this.status = 'missing';
+        this.peakTime = null;
+        this.notifyUpdate();
+      }
+    }, 3000);
   }
-
-  /**
-   * Stop listening
-   */
   stop() {
-    if (!this.isTracking || typeof window === 'undefined') return;
-
-    window.removeEventListener('devicemotion', this.handleDeviceMotion, true);
-    window.removeEventListener('deviceorientationabsolute', this.handleDeviceOrientation, true);
-    window.removeEventListener('deviceorientation', this.handleDeviceOrientation, true);
-
+    if (!this.isTracking) return;
+    window.clearInterval(this.sensorTimer);
+    window.removeEventListener('devicemotion', this.handleDeviceMotion);
+    window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
+    window.removeEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.isTracking = false;
-    this.lastMotionTime = null;
   }
 
-  /**
-   * Handle DeviceOrientation event for compass heading
-   */
   handleDeviceOrientation(event) {
-    let compass = null;
-
-    if (typeof event.webkitCompassHeading !== 'undefined' && event.webkitCompassHeading !== null) {
-      // iOS Safari provides webkitCompassHeading (0 = North, 90 = East, etc.)
-      compass = event.webkitCompassHeading;
-    } else if (event.alpha !== null && typeof event.alpha !== 'undefined') {
-      // Android / standard W3C
-      // In standard deviceorientation, alpha is rotation around Z axis [0, 360).
-      // Compass heading is typically (360 - alpha) % 360
-      compass = (360 - event.alpha) % 360;
+    // The user aligns the phone with a map direction. A relative sensor frame is sufficient.
+    // Keep one frame per walk: Chrome can deliver absolute and relative streams together.
+    const source = event.type || 'deviceorientation';
+    if (this.orientationSource && this.orientationSource !== source) return;
+    const angle = Number.isFinite(event.alpha) ? -event.alpha : event.webkitCompassHeading;
+    if (!Number.isFinite(angle)) return;
+    const reading = wrap(angle);
+    if (this.sensorOrigin === null) {
+      this.sensorOrigin = reading;
+      this.mapOrigin = this.heading;
     }
-
-    if (compass !== null && !isNaN(compass)) {
-      this.compassHeading = compass;
-
-      // If heading hasn't been initialized, lock to compass immediately
-      if (this.lastMotionTime === null) {
-        this.heading = compass;
-      } else {
-        // Pull fused heading ~1% toward compass reading each update
-        // Using circular difference to handle 359 -> 1 wrap
-        const diff = ((compass - this.heading + 540) % 360) - 180;
-        this.heading = (this.heading + diff * this.compassPullFactor + 360) % 360;
-      }
-    }
+    this.orientationSource = source;
+    this.lastOrientation = event.timeStamp ?? performance.now();
+    this.hasBearing = true;
+    const next = wrap(this.mapOrigin + reading - this.sensorOrigin);
+    const changed = Math.abs(wrap(next - this.reportedHeading + 180) - 180) > 0.5;
+    this.heading = next;
+    if (changed) this.notifyUpdate();
   }
 
-  /**
-   * Handle DeviceMotion event for step detection and gyro yaw integration
-   */
   handleDeviceMotion(event) {
-    const now = performance.now();
-    const dt = this.lastMotionTime ? (now - this.lastMotionTime) / 1000 : 0.02; // seconds
-    this.lastMotionTime = now;
-
-    // 1. Gyroscope Yaw Integration
+    const now = event.timeStamp ?? performance.now();
+    const dt = this.lastMotion === null ? 0 : (now - this.lastMotion) / 1000;
+    this.lastMotion = now;
+    const g = event.accelerationIncludingGravity,
+      a = event.acceleration;
+    const valid = (v) => v && [v.x, v.y, v.z].every(Number.isFinite);
+    const gLength = valid(g) ? Math.hypot(g.x, g.y, g.z) : 0;
     const rate = event.rotationRate;
-    if (rate && typeof rate.alpha === 'number' && !isNaN(rate.alpha)) {
-      // rate.alpha is rotation rate around Z axis in deg/s
-      const yawRate = rate.alpha;
-      this.heading = (this.heading - yawRate * dt + 360) % 360;
-    }
-
-    // 2. Linear Acceleration Step Detection
-    // Use event.acceleration (without gravity), fall back to accelerationIncludingGravity
-    const acc = event.acceleration && (event.acceleration.x !== null || event.acceleration.y !== null)
-      ? event.acceleration
-      : event.accelerationIncludingGravity;
-
-    if (!acc) return;
-
-    const ax = acc.x || 0;
-    const ay = acc.y || 0;
-    const az = acc.z || 0;
-    let mag = Math.sqrt(ax * ax + ay * ay + az * az);
-
-    // If using accelerationIncludingGravity, subtract earth gravity (~9.8 m/s^2)
-    if (!event.acceleration || (event.acceleration.x === null && event.acceleration.y === null)) {
-      mag = Math.abs(mag - 9.80665);
-    }
-
-    // Peak detection with debounce
-    const timeSinceLastStep = now - this.lastStepTime;
-    if (mag > this.stepThreshold && mag > this.lastMag) {
-      this.isPeak = true;
-    } else if (this.isPeak && mag < this.lastMag) {
-      // Local peak confirmed
-      this.isPeak = false;
-      if (timeSinceLastStep >= this.debounceMs) {
-        this.recordStep(now);
+    if (
+      (this.lastOrientation === null || now - this.lastOrientation > 300) &&
+      Number.isFinite(rate?.alpha)
+    ) {
+      // Project the device-axis gyroscope onto vertical when gravity is available.
+      const yaw =
+        gLength && Number.isFinite(rate.beta) && Number.isFinite(rate.gamma)
+          ? (rate.beta * g.x + rate.gamma * g.y + rate.alpha * g.z) / gLength
+          : rate.alpha;
+      this.hasBearing = true;
+      if (dt > 0 && dt < 0.15) {
+        this.heading = wrap(this.heading - yaw * dt);
+        if (Math.abs(wrap(this.heading - this.reportedHeading + 180) - 180) > 0.5) this.notifyUpdate();
       }
     }
-    this.lastMag = mag;
+    let signal;
+    if (valid(a) && gLength > 1) {
+      signal = (a.x * g.x + a.y * g.y + a.z * g.z) / gLength;
+    } else if (gLength > 1) {
+      this.gravityBaseline ??= gLength;
+      this.gravityBaseline +=
+        (gLength - this.gravityBaseline) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.15) / 1.2));
+      signal = gLength - this.gravityBaseline;
+    } else if (valid(a)) {
+      signal = a.z; // Screen-up grip, as prompted during alignment.
+    } else return;
+    this.lastAccelerationAt = performance.now();
+    if (!this.hasBearing) return;
+    if (this.status === 'waiting' || this.status === 'missing') {
+      this.status = 'ready';
+      this.notifyUpdate();
+    }
+    if (dt > 0.35 || dt < 0) this.peakTime = null;
+    // Hysteresis: accept a gentle rise only after it falls again, once per footfall.
+    const riseThreshold = 0.65;
+    if (
+      this.peakTime === null &&
+      signal >= riseThreshold &&
+      this.lastSignal < riseThreshold &&
+      now - this.lastStep >= 270
+    )
+      this.peakTime = now;
+    if (this.peakTime !== null) {
+      const age = now - this.peakTime;
+      if (age > 380) this.peakTime = null;
+      else if (signal <= 0.25) {
+        this.peakTime = null;
+        if (age >= 25) this.recordStep(now);
+      }
+    }
+    this.lastSignal = signal;
   }
 
-  /**
-   * Execute a single step in the direction of fused heading
-   */
-  recordStep(timestamp = performance.now()) {
-    this.lastStepTime = timestamp;
-    this.stepCount += 1;
-
-    if (!this.hasInitialPosition) {
-      // No anchor yet, do not project coordinates
-      this.notifyUpdate();
-      return;
+  // Consume a step along connected edges. A nearby parallel corridor cannot steal the fix.
+  advanceOnGraph(length) {
+    const rad = radians(this.heading);
+    const score = (from, to) =>
+      ((to.x - from.x) * Math.sin(rad) - (to.y - from.y) * Math.cos(rad)) / distance(from, to);
+    const best = (from, choices) =>
+      choices.reduce((winner, to) => {
+        const alignment = score(from, to);
+        return alignment > 0.57 && (!winner || alignment > winner.alignment)
+          ? { to, alignment }
+          : winner;
+      }, null);
+    let remaining = length;
+    let point = this.snappedPosition;
+    for (let i = 0; remaining > 0.001 && i <= this.nodes.length + 1; i++) {
+      const choices = this.node ? this.neighbours.get(this.node.id) : this.edge;
+      let turn = best(point, choices || []);
+      if (!turn && this.edge) {
+        // A short step can start just before a corner. Consume the distance to the junction first.
+        const near = this.edge.find(
+          (n) =>
+            distance(point, n) <= Math.min(remaining, 0.45 * this.pixelsPerMeter) &&
+            best(n, this.neighbours.get(n.id)),
+        );
+        if (near) turn = { to: near };
+      }
+      if (!turn) break;
+      const to = turn.to,
+        left = distance(point, to);
+      if (this.node) this.edge = [this.node, to];
+      if (remaining >= left - 0.001) {
+        point = { x: to.x, y: to.y };
+        remaining -= left;
+        this.node = to;
+        this.edge = null;
+      } else {
+        point = {
+          x: point.x + ((to.x - point.x) * remaining) / left,
+          y: point.y + ((to.y - point.y) * remaining) / left,
+        };
+        this.node = null;
+        remaining = 0;
+      }
     }
+    this.snappedPosition = point;
+    this.status = remaining >= length - 0.001 ? 'off-path' : 'ready';
+  }
 
-    // Step distance in pixels
-    const stepPx = this.stepLengthMeters * this.pixelsPerMeter;
-
-    // Fused heading: 0° = North (-Y), 90° = East (+X), 180° = South (+Y), 270° = West (-X)
-    const rad = (this.heading * Math.PI) / 180;
-    const dx = Math.sin(rad) * stepPx;
-    const dy = -Math.cos(rad) * stepPx;
-
-    // Advance raw position
+  recordStep(timestamp = performance.now()) {
+    if (!this.hasInitialPosition) return;
+    this.lastStep = timestamp;
+    this.stepCount++;
+    const length = this.stepLengthMeters * this.pixelsPerMeter;
     this.rawPosition = {
-      x: this.rawPosition.x + dx,
-      y: this.rawPosition.y + dy
+      x: this.rawPosition.x + length * Math.sin(radians(this.heading)),
+      y: this.rawPosition.y - length * Math.cos(radians(this.heading)),
     };
-
-    // Snap to nearest edge in corridor graph
-    const snapped = snapToCorridorGraph(
-      this.rawPosition.x,
-      this.rawPosition.y,
-      this.nodes,
-      this.edges
-    );
-
-    this.snappedPosition = {
-      x: snapped.x,
-      y: snapped.y
-    };
-
+    if (this.constrainToGraph) this.advanceOnGraph(length);
+    else this.snappedPosition = { ...this.rawPosition };
     this.notifyUpdate();
   }
-
-  /**
-   * Step Simulator for Desktop / Manual Testing
-   * Simulates a step forward in the current heading (or custom angle)
-   */
-  simulateStep(headingOverride = null) {
-    if (headingOverride !== null) {
-      this.heading = (headingOverride + 360) % 360;
-    }
+  simulateStep(heading = null) {
+    if (heading !== null) this.heading = wrap(heading);
     this.recordStep();
   }
-
-  /**
-   * Rotate simulator heading
-   */
-  simulateTurn(deltaDegrees) {
-    this.heading = (this.heading + deltaDegrees + 360) % 360;
+  simulateTurn(delta) {
+    this.heading = wrap(this.heading + delta);
     this.notifyUpdate();
-  }
-
-  /**
-   * Set heading calibration offset (to align compass with canvas orientation)
-   */
-  setHeadingOffset(offsetDegrees = 0) {
-    this.headingOffset = offsetDegrees;
-  }
-
-  /**
-   * Reset tracking state for a new capture session
-   */
-  reset(x = 0, y = 0, heading = 0) {
-    this.rawPosition = { x, y };
-    this.snappedPosition = { x, y };
-    this.heading = heading;
-    this.compassHeading = heading;
-    this.stepCount = 0;
-    this.hasInitialPosition = true;
-    this.lastStepTime = 0;
   }
 }
 
-/**
- * Applies a linear conformal transformation (uniform scale + 2D rotation + translation)
- * across a recorded trail and its dropped waypoints, stretching smoothly from startAnchor to endAnchor.
- *
- * This uniformly distributes dead-reckoning drift along the entire path rather than leaving an error jump.
- *
- * @param {Object} startAnchor - { x, y } fixed start coordinate
- * @param {Object} endAnchor - { x, y } target end coordinate to snap to
- * @param {Array} rawTrailPoints - [{ x, y }] raw step points
- * @param {Array} waypoints - [{ id, x, y, type, ... }] dropped waypoints
- * @returns {Object} { correctedTrail: [{ x, y }], correctedWaypoints: [...] }
- */
-export function applyLinearDriftCorrection(startAnchor, endAnchor, rawTrailPoints = [], waypoints = []) {
-  if (!startAnchor || !endAnchor) {
-    return { correctedTrail: rawTrailPoints, correctedWaypoints: waypoints };
+export function mapBearing(from, to) {
+  return bearing(from, to);
+}
+
+// Retain marked doors and significant corners even if the mapper never pressed Drop Waypoint.
+export function captureWaypoints(trail, marks, tolerance) {
+  if (!trail.length) return [];
+  const indexed = new Map(marks.map((m) => [m.trailIndex, m]));
+  const keep = new Set([0, trail.length - 1, ...indexed.keys()]);
+  const stops = [...keep].sort((a, b) => a - b);
+  const stack = stops.slice(1).map((end, i) => [stops[i], end]);
+  while (stack.length) {
+    const [first, last] = stack.pop();
+    let pivot = -1,
+      error = tolerance;
+    const a = trail[first],
+      b = trail[last];
+    for (let i = first + 1; i < last; i++) {
+      const d = projectPointToSegment(trail[i].x, trail[i].y, a.x, a.y, b.x, b.y).dist;
+      if (d > error) {
+        error = d;
+        pivot = i;
+      }
+    }
+    if (pivot !== -1) {
+      keep.add(pivot);
+      stack.push([first, pivot], [pivot, last]);
+    }
   }
+  return [...keep]
+    .sort((a, b) => a - b)
+    .map((i) => ({ id: 'turn-' + i, type: 'junction', ...indexed.get(i), ...trail[i], trailIndex: i }));
+}
 
-  const Ax = startAnchor.x;
-  const Ay = startAnchor.y;
-  const Bx = endAnchor.x;
-  const By = endAnchor.y;
-
-  // Determine the raw endpoint
-  let rawEnd = rawTrailPoints.length > 0
-    ? rawTrailPoints[rawTrailPoints.length - 1]
-    : (waypoints.length > 0 ? waypoints[waypoints.length - 1] : null);
-
-  if (!rawEnd) {
-    return { correctedTrail: rawTrailPoints, correctedWaypoints: waypoints };
-  }
-
-  const rawDx = rawEnd.x - Ax;
-  const rawDy = rawEnd.y - Ay;
-  const rawDist = Math.hypot(rawDx, rawDy);
-
-  const tgtDx = Bx - Ax;
-  const tgtDy = By - Ay;
-  const tgtDist = Math.hypot(tgtDx, tgtDy);
-
-  // If raw movement is negligible, simply pin to endAnchor
-  if (rawDist < 1e-3 || tgtDist < 1e-3) {
+export function applyLinearDriftCorrection(start, end, trail, waypoints) {
+  const last = trail.at(-1);
+  if (!last) return { correctedTrail: trail, correctedWaypoints: waypoints };
+  const lengths = [0];
+  for (let i = 1; i < trail.length; i++) lengths.push(lengths[i - 1] + distance(trail[i - 1], trail[i]));
+  const total = lengths.at(-1);
+  const correct = (point, index) => {
+    const fraction = total ? lengths[index] / total : 0;
+    const startWeight = 1 - fraction;
     return {
-      correctedTrail: rawTrailPoints.map((p) => ({ x: Bx, y: By })),
-      correctedWaypoints: waypoints.map((w) => ({ ...w, x: Bx, y: By })),
-    };
-  }
-
-  const rawAngle = Math.atan2(rawDy, rawDx);
-  const tgtAngle = Math.atan2(tgtDy, tgtDx);
-  const deltaAngle = tgtAngle - rawAngle;
-  const scale = tgtDist / rawDist;
-
-  const cosA = Math.cos(deltaAngle);
-  const sinA = Math.sin(deltaAngle);
-
-  // Transformation function: P' = A + scale * R(deltaAngle) * (P - A)
-  const transformPoint = (px, py) => {
-    const rx = px - Ax;
-    const ry = py - Ay;
-    const rotX = rx * cosA - ry * sinA;
-    const rotY = rx * sinA + ry * cosA;
-    return {
-      x: Math.round((Ax + scale * rotX) * 10) / 10,
-      y: Math.round((Ay + scale * rotY) * 10) / 10,
+      ...point,
+      x: point.x + (start.x - trail[0].x) * startWeight + (end.x - last.x) * fraction,
+      y: point.y + (start.y - trail[0].y) * startWeight + (end.y - last.y) * fraction,
     };
   };
-
-  const correctedTrail = rawTrailPoints.map((pt) => transformPoint(pt.x, pt.y));
-  const correctedWaypoints = waypoints.map((wp) => {
-    const transformed = transformPoint(wp.x, wp.y);
-    return {
-      ...wp,
-      x: transformed.x,
-      y: transformed.y,
-    };
-  });
-
-  // Ensure end matches target anchor precisely
-  if (correctedTrail.length > 0) {
-    correctedTrail[correctedTrail.length - 1] = { x: Bx, y: By };
-  }
-  if (correctedWaypoints.length > 0) {
-    const lastWp = correctedWaypoints[correctedWaypoints.length - 1];
-    correctedWaypoints[correctedWaypoints.length - 1] = { ...lastWp, x: Bx, y: By };
-  }
-
   return {
-    correctedTrail,
-    correctedWaypoints,
-    scaleFactor: Math.round(scale * 100) / 100,
-    rotationDegrees: Math.round((deltaAngle * 180 / Math.PI) * 10) / 10,
+    correctedTrail: trail.map(correct),
+    correctedWaypoints: waypoints.map((w) => correct(w, w.trailIndex)),
   };
 }

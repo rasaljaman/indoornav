@@ -601,3 +601,14 @@
   background-repeat: no-repeat;
 }
 .qr-reader #reader__scan_region > img { filter: invert(1); opacity: .83; }
+
+.walk-calibration { display: grid; gap: 8px; font-size: 13px; }
+.walk-calibration label { display: grid; gap: 4px; }
+.walk-calibration input { background: white; border: 1px solid var(--color-border); border-radius: 6px; padding: 6px; max-width: 100%; }
+.walk-calibration p { color: var(--color-text-secondary); line-height: 1.4; }
+.walk-directions { display: flex; flex-wrap: wrap; gap: 5px; }
+.walk-directions button,.walk-calibration details button { padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 7px; }
+.walk-directions button[aria-pressed=true] { background: #dcecff; color: #064cb3; }
+.walk-calibration details { margin: 0; }
+.visitor-tracking { margin-top: 16px; }
+.visitor-tracking > button { margin-top: 10px; }

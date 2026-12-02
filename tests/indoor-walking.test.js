@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PositionTracker,
+  captureWaypoints,
+  applyLinearDriftCorrection,
+  mapBearing,
+} from '../src/lib/positioning.js';
+
+const close = (actual, expected) =>
+  assert.ok(Math.abs(actual - expected) < 1e-7, actual + ' vs ' + expected);
+const motion = (t, z) => ({
+  timeStamp: t,
+  acceleration: { x: 0, y: 0, z },
+  accelerationIncludingGravity: { x: 0, y: 0, z: 9.8 + z },
+});
+const a = { id: 'a', x: 0, y: 0 },
+  b = { id: 'b', x: 3, y: 0 },
+  c = { id: 'c', x: 3, y: 4 };
+const edge = (from_node, to_node) => ({ from_node, to_node });
+const triangle = [edge('a', 'b'), edge('b', 'c'), edge('c', 'a')];
+
+function replayLoop(tracker) {
+  tracker.reset(a.x, a.y, 90, a.id);
+  const trail = [{ x: a.x, y: a.y }];
+  let now = 100;
+  for (const [heading, steps] of [
+    [90, 6],
+    [180, 8],
+    [mapBearing(c, a), 10],
+  ]) {
+    for (let i = 0; i < steps; i++) {
+      tracker.handleDeviceOrientation({
+        type: 'deviceorientation',
+        alpha: (358 - heading + 90 + 360) % 360,
+        timeStamp: now,
+      });
+      tracker.handleDeviceOrientation({ type: 'deviceorientationabsolute', alpha: 24, timeStamp: now });
+      for (const z of [0, 1.8, 1.0, 0.05, -1.3, 0]) {
+        tracker.handleDeviceMotion(motion(now, z));
+        now += 35;
+      }
+      now += 260;
+      trail.push({ ...tracker.snappedPosition });
+    }
+  }
+  return trail;
+}
+
+test('24 replayed footfalls around a 3–4–5 m loop preserve both corners and a marked door', () => {
+  const tracker = new PositionTracker({ pixelsPerMeter: 1, stepLengthMeters: 0.5 });
+  const trail = replayLoop(tracker);
+  assert.equal(tracker.stepCount, 24);
+  close(trail[6].x, 3);
+  close(trail[14].y, 4);
+  close(trail.at(-1).x, 0);
+  close(trail.at(-1).y, 0);
+  const points = captureWaypoints(trail, [{ type: 'room_door', trailIndex: 2 }], 0.18);
+  assert.deepEqual(
+    points.map((p) => p.trailIndex),
+    [0, 2, 6, 14, 24],
+  );
+  assert.equal(points[1].type, 'room_door');
+});
+
+test('visitor follows the same loop despite a crossing, disconnected corridor', () => {
+  const tracker = new PositionTracker({
+    pixelsPerMeter: 1,
+    stepLengthMeters: 0.5,
+    nodes: [a, b, c, { id: 'u', x: 2, y: -1 }, { id: 'v', x: 2, y: 5 }],
+    edges: [...triangle, edge('u', 'v')],
+  });
+  replayLoop(tracker);
+  assert.equal(tracker.node.id, 'a');
+  assert.deepEqual(tracker.snappedPosition, { x: 0, y: 0 });
+  tracker.simulateStep(0);
+  assert.equal(tracker.status, 'off-path');
+  assert.equal(tracker.node.id, 'a');
+  tracker.simulateStep(90);
+  tracker.simulateStep(270);
+  assert.equal(tracker.node.id, 'a');
+  tracker.reset(c.x, c.y, 180, c.id);
+  assert.equal(tracker.node.id, 'c');
+  assert.equal(tracker.stepCount, 0);
+});
+
+test('turning within a short step of a junction spends the remainder on the connected branch', () => {
+  const tracker = new PositionTracker({
+    pixelsPerMeter: 1,
+    stepLengthMeters: 0.7,
+    nodes: [a, b, c],
+    edges: triangle,
+  });
+  tracker.reset(0, 0, 90, a.id);
+  for (let i = 0; i < 4; i++) tracker.simulateStep();
+  tracker.simulateStep(180);
+  close(tracker.snappedPosition.x, 3);
+  close(tracker.snappedPosition.y, 0.5);
+});
+
+test('stationary turns, missing orientation, tiny tremors and interrupted pulses do not count as steps', () => {
+  const tracker = new PositionTracker();
+  for (const [index, z] of [0, 2, 0, -1].entries()) tracker.handleDeviceMotion(motion(index * 40, z));
+  tracker.handleDeviceOrientation({ alpha: 2, timeStamp: 200 });
+  tracker.handleDeviceOrientation({ alpha: 358, timeStamp: 240 });
+  close(tracker.heading, 4);
+  for (const [index, z] of [0.1, -0.2, 0.3, 0, 1.2].entries())
+    tracker.handleDeviceMotion(motion(280 + index * 40, z));
+  tracker.handleDeviceMotion(motion(1200, 0));
+  assert.equal(tracker.stepCount, 0);
+});
+
+test('gyro-only turning and acceleration including gravity work without absolute compass readings', () => {
+  const tracker = new PositionTracker();
+  tracker.reset(0, 0, 90);
+  let heading;
+  tracker.onUpdate((state) => {
+    heading = state.heading;
+  });
+  for (let i = 0; i <= 10; i++) {
+    tracker.handleDeviceMotion({
+      ...motion(i * 50, 0),
+      acceleration: null,
+      rotationRate: { alpha: -90, beta: 0, gamma: 0 },
+    });
+  }
+  close(heading, 135);
+  for (const [i, z] of [0, 2, 1, 0, -1, 0].entries()) {
+    tracker.handleDeviceMotion({
+      ...motion(600 + i * 40, z),
+      acceleration: null,
+      rotationRate: { alpha: 0, beta: 0, gamma: 0 },
+    });
+  }
+  assert.equal(tracker.stepCount, 1);
+});
+
+test('verified loop closure removes endpoint drift without collapsing intermediate points', () => {
+  const trail = [a, b, c, { x: 0.3, y: 0.2 }];
+  const points = captureWaypoints(trail, [], 0.18);
+  const { correctedTrail, correctedWaypoints } = applyLinearDriftCorrection(a, a, trail, points);
+  assert.equal(correctedTrail.at(-1).x, 0);
+  assert.equal(correctedTrail.at(-1).y, 0);
+  assert.ok(correctedTrail[1].x > 2.8 && correctedTrail[2].y > 3.8);
+  assert.deepEqual(
+    correctedTrail.map((p) => [p.x, p.y]),
+    correctedWaypoints.map((p) => [p.x, p.y]),
+  );
+});
+
+test('a soft footfall advances once and the same impact bouncing again adds no distance', () => {
+  const tracker = new PositionTracker({ pixelsPerMeter: 10, stepLengthMeters: 0.32 });
+  tracker.reset(0, 0, 90);
+  tracker.handleDeviceOrientation({ alpha: 160, timeStamp: 0 });
+  for (const [i, z] of [0, 0.8, 0.6, 0.09, -0.8, 0.9, 0.4, 0].entries())
+    tracker.handleDeviceMotion(motion(i * 30, z));
+  assert.equal(tracker.stepCount, 1);
+  close(tracker.snappedPosition.x, 3.2);
+});

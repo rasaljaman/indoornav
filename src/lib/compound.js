@@ -222,7 +222,7 @@ export function pinOnNetwork(venue, layer, point, radius) {
         layer,
         dist: p.dist,
         name: 'Map pin',
-        pin: { id: nodeId, floor_id: layer, x: p.x, y: p.y },
+        pin: { id: nodeId, floor_id: layer, x: p.x, y: p.y, edgeNodes: [a.id, b.id] },
         edge,
         t: p.t,
       };

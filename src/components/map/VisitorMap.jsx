@@ -154,7 +154,7 @@ export default function VisitorMap({
     if (!target) { displayPosRef.current=null; setDisplayPos(null); return; }
 
     // Instant snap for the very first reading
-    if (!displayPosRef.current) {
+    if (!displayPosRef.current || liveLocation?.stepCount === 0) {
       displayPosRef.current = target;
       setDisplayPos(target);
       return;
@@ -200,7 +200,7 @@ export default function VisitorMap({
         cancelAnimationFrame(animFrameRef.current);
       }
     };
-  }, [liveLocation?.x, liveLocation?.y, liveLocation?.heading, currentLocationNodeId, nodes]);
+  }, [liveLocation, currentLocationNodeId, nodes]);
 
   // Radar Pulse Loop
   useEffect(() => {
@@ -345,7 +345,7 @@ export default function VisitorMap({
     }
 
     // Find the closest path segment to displayPos
-    let bestSegIndex = 0;
+    let bestSegIndex = -1;
     let minSegDist = Infinity;
 
     for (let i = 0; i < path.length - 1; i++) {
@@ -353,6 +353,8 @@ export default function VisitorMap({
       const b = nodesMap.get(path[i + 1]);
       if (!a || !b) continue;
 
+      if (liveLocation?.nodeId && a.id !== liveLocation.nodeId && b.id !== liveLocation.nodeId) continue;
+      if (liveLocation?.edgeNodes && ![a,b].every(n => liveLocation.edgeNodes.includes(n.id) || n.edgeNodes?.every(id => liveLocation.edgeNodes.includes(id)))) continue;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const lenSq = dx * dx + dy * dy;
@@ -372,6 +374,10 @@ export default function VisitorMap({
 
     // Polyline begins directly from the visitor's live location
     // and continues along the remaining destination nodes
+    if (bestSegIndex < 0) return path.flatMap(id => {
+      const n = nodesMap.get(id);
+      return n ? [n.x,n.y] : [];
+    });
     const pts = [displayPos.x, displayPos.y];
     for (let j = bestSegIndex + 1; j < path.length; j++) {
       const node = nodesMap.get(path[j]);
@@ -381,7 +387,7 @@ export default function VisitorMap({
     }
 
     return pts;
-  }, [path, nodes, displayPos]);
+  }, [path, nodes, displayPos, liveLocation]);
 
   // Route pulse glow animation
   useEffect(() => {

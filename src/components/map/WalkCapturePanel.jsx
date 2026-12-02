@@ -1,20 +1,13 @@
+import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
+import WalkCalibration from './WalkCalibration';
 import { useState, useEffect, useEffectEvent, useRef } from 'react';
+import { Footprints, MapPin, Check, X, RotateCcw, RotateCw, Square } from 'lucide-react';
 import {
-  Footprints,
-  Compass,
-  MapPin,
-  Check,
-  X,
-  RotateCcw,
-  RotateCw,
-  Plus,
-  Square,
-  AlertTriangle,
-  Sparkles,
-  ChevronRight,
-  Sliders,
-} from 'lucide-react';
-import { PositionTracker, applyLinearDriftCorrection } from '../../lib/positioning';
+  trackingMessages,
+  PositionTracker,
+  captureWaypoints,
+  applyLinearDriftCorrection,
+} from '../../lib/positioning';
 
 const NODE_TYPES = [
   { id: 'junction', label: 'Junction', color: '#1A73E8', letter: 'J' },
@@ -30,7 +23,8 @@ export default function WalkCapturePanel({
   startAnchor = null,
   facingAngle = 0,
   onSetFacingAngle,
-  pixelsPerMeter = 35,
+  pixelsPerMeter,
+  calibrated,
   existingNodes = [],
   onCommitPath,
   onCancel,
@@ -46,41 +40,43 @@ export default function WalkCapturePanel({
   const [stepCount, setStepCount] = useState(0);
   const [currentPos, setCurrentPos] = useState(null);
   const [currentHeading, setCurrentHeading] = useState(0);
-  const [compassHeading, setCompassHeading] = useState(0);
+  const [sensorStatus, setSensorStatus] = useState('waiting');
   const [trailPoints, setTrailPoints] = useState([]);
   const [waypoints, setWaypoints] = useState([]);
-  const [stepLengthMeters, setStepLengthMeters] = useState(0.7);
+  const [stepLengthMeters, setStepLengthMeters] = useWalkingStepLength();
 
   // Review & Drift Correction State
   const [snapCandidate, setSnapCandidate] = useState(null);
   const [useDriftCorrection, setUseDriftCorrection] = useState(true);
-  const [driftStats, setDriftStats] = useState(null);
   const [correctedData, setCorrectedData] = useState(null);
 
   // Reference to PositionTracker instance
   const trackerRef = useRef(null);
 
   const lastRecordedStep = useRef(0);
-  const onPosition = useEffectEvent(state => {
+  const onPosition = useEffectEvent((state) => {
     setCurrentHeading(state.heading);
-    setCompassHeading(state.compassHeading);
+    setSensorStatus(state.status);
     if (phase !== 'walking' || lastRecordedStep.current === state.stepCount) return;
     lastRecordedStep.current = state.stepCount;
     setStepCount(state.stepCount);
-    const point = { x: Math.round(state.rawX*10)/10, y: Math.round(state.rawY*10)/10 };
+    const point = { x: state.rawX, y: state.rawY };
     setCurrentPos(point);
-    setTrailPoints(previous => [...previous,point]);
+    setTrailPoints((previous) => [...previous, point]);
   });
   useEffect(() => {
-    const tracker = new PositionTracker({stepThreshold:1.3,debounceMs:280});
+    const tracker = new PositionTracker();
     trackerRef.current = tracker;
-    const unsubscribe = tracker.onUpdate(state => onPosition(state));
-    return () => { tracker.stop(); unsubscribe(); };
+    const unsubscribe = tracker.onUpdate((state) => onPosition(state));
+    return () => {
+      tracker.stop();
+      unsubscribe();
+    };
   }, []);
   useEffect(() => {
     trackerRef.current?.setPixelsPerMeter(pixelsPerMeter);
     trackerRef.current?.setStepLength(stepLengthMeters);
-  }, [pixelsPerMeter,stepLengthMeters]);
+  }, [pixelsPerMeter, stepLengthMeters]);
   // Sync start anchor to tracker
   useEffect(() => {
     if (startAnchor && trackerRef.current) {
@@ -90,23 +86,25 @@ export default function WalkCapturePanel({
     }
   }, [startAnchor]);
 
+  const reportTrail = useEffectEvent((...args) => onUpdateTrail?.(...args));
   // Sync full capture state (phase, waypoints, trail, drift correction) with parent
   useEffect(() => {
-    if (onUpdateTrail) {
-      onUpdateTrail(
-        trailPoints,
-        waypoints,
-        currentPos,
-        currentHeading,
-        {
-          phase,
-          correctedData,
-          snappedEndNode: snapCandidate?.node || null,
-          useDriftCorrection,
-        }
-      );
-    }
-  }, [phase, correctedData, snapCandidate, useDriftCorrection, waypoints, trailPoints, currentPos, currentHeading]);
+    reportTrail(trailPoints, waypoints, currentPos, currentHeading, {
+      phase,
+      correctedData,
+      snappedEndNode: snapCandidate?.node || null,
+      useDriftCorrection,
+    });
+  }, [
+    phase,
+    correctedData,
+    snapCandidate,
+    useDriftCorrection,
+    waypoints,
+    trailPoints,
+    currentPos,
+    currentHeading,
+  ]);
 
   // 2. Start Walking Handler
   const handleStartWalking = async () => {
@@ -135,6 +133,7 @@ export default function WalkCapturePanel({
       y: startAnchor.y,
       type: startAnchor.type || 'junction',
       isAnchor: true,
+      trailIndex: 0,
     };
 
     setWaypoints([firstWp]);
@@ -160,6 +159,7 @@ export default function WalkCapturePanel({
       x: currentPos.x,
       y: currentPos.y,
       type: selectedNodeType,
+      trailIndex: trailPoints.length - 1,
     };
 
     const updatedWps = [...waypoints, newWp];
@@ -176,77 +176,35 @@ export default function WalkCapturePanel({
       trackerRef.current.stop();
     }
 
-    // If final point hasn't been saved as waypoint, drop it
-    let finalWps = [...waypoints];
-    if (currentPos && (finalWps.length === 0 || finalWps[finalWps.length - 1].x !== currentPos.x || finalWps[finalWps.length - 1].y !== currentPos.y)) {
-      finalWps.push({
-        id: `wp-${Date.now()}-end`,
-        x: currentPos.x,
-        y: currentPos.y,
-        type: selectedNodeType,
-        isEnd: true,
-      });
-      setWaypoints(finalWps);
-    }
-
-    // Check if endpoint is near an existing node
-    const endPoint = currentPos || (trailPoints.length > 0 ? trailPoints[trailPoints.length - 1] : startAnchor);
-    let nearestNode = null;
-    let nearestDist = Infinity;
-
-    // Search existing nodes (ignoring start anchor if it was an existing node)
-    (existingNodes || []).forEach((node) => {
-      if (startAnchor?.nodeId && node.id === startAnchor.nodeId) return;
-      const d = Math.hypot(node.x - endPoint.x, node.y - endPoint.y);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearestNode = node;
-      }
-    });
-
-    // Snap threshold: ~50 pixels (~0.6m - 1.2m depending on scale)
-    const snapThresholdPx = 50;
-    if (nearestNode && nearestDist <= snapThresholdPx) {
-      setSnapCandidate({
-        node: nearestNode,
-        distanceMeters: Math.round((nearestDist / (pixelsPerMeter || 1)) * 10) / 10,
-      });
-
-      // Calculate linear drift correction
-      const correction = applyLinearDriftCorrection(
-        startAnchor,
-        { x: nearestNode.x, y: nearestNode.y },
-        trailPoints,
-        finalWps
-      );
-      setCorrectedData(correction);
-      setDriftStats({
-        scaleFactor: correction.scaleFactor,
-        rotationDegrees: correction.rotationDegrees,
-        snapDistancePx: Math.round(nearestDist),
-      });
-      setUseDriftCorrection(true);
-    } else {
-      setSnapCandidate(null);
-      setUseDriftCorrection(false);
-      setCorrectedData(null);
-      setDriftStats(null);
-    }
-
+    const finalWps = captureWaypoints(trailPoints, waypoints, pixelsPerMeter * 0.18);
+    setWaypoints(finalWps);
+    const endpoint = trailPoints.at(-1);
+    const nearest = existingNodes
+      .filter((n) => n.id !== startAnchor.nodeId)
+      .map((node) => ({
+        node,
+        distanceMeters: Math.hypot(node.x - endpoint.x, node.y - endpoint.y) / pixelsPerMeter,
+      }))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)[0];
+    setSnapCandidate(nearest?.distanceMeters <= 1 ? nearest : null);
+    setCorrectedData(
+      nearest?.distanceMeters <= 1
+        ? applyLinearDriftCorrection(startAnchor, nearest.node, trailPoints, finalWps)
+        : null,
+    );
+    setUseDriftCorrection(false);
     setPhase('review');
   };
 
   // 5. Commit Path Handler
   const handleCommit = () => {
-    const activeWaypoints = useDriftCorrection && correctedData
-      ? correctedData.correctedWaypoints
-      : waypoints;
+    const activeWaypoints =
+      useDriftCorrection && correctedData ? correctedData.correctedWaypoints : waypoints;
 
     if (onCommitPath) {
       onCommitPath({
         waypoints: activeWaypoints,
-        rawTrail: trailPoints,
-        correctedTrail: correctedData?.correctedTrail || null,
+        closeLoop: useDriftCorrection && !!snapCandidate?.isStart,
         snappedEndNode: useDriftCorrection ? snapCandidate?.node : null,
         startAnchor,
       });
@@ -268,17 +226,19 @@ export default function WalkCapturePanel({
 
   if (!active) return null;
 
-  const totalDistanceMeters = Math.round(((stepCount * stepLengthMeters)) * 10) / 10;
+  const totalDistanceMeters = Math.round(stepCount * stepLengthMeters * 10) / 10;
 
   return (
     <div
       id="walk-capture-panel"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[95vw] max-w-lg bg-white border border-blue-500/30 rounded-3xl p-4 shadow-lg text-text-primary select-none animate-fadeIn"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-h-[72dvh] overflow-y-auto w-[95vw] max-w-lg bg-white border border-blue-500/30 rounded-3xl p-4 shadow-lg text-text-primary select-none animate-fadeIn"
     >
       {/* Top Telemetry Header */}
       <div className="flex items-center justify-between pb-3 mb-3 border-b border-border text-xs">
         <div className="flex items-center gap-2">
-          <div className={`p-1.5 rounded-xl ${phase === 'walking' ? 'bg-amber-500/20 text-amber-800 animate-pulse' : 'bg-blue-500/20 text-blue-800'}`}>
+          <div
+            className={`p-1.5 rounded-xl ${phase === 'walking' ? 'bg-amber-500/20 text-amber-800 animate-pulse' : 'bg-blue-500/20 text-blue-800'}`}
+          >
             <Footprints size={16} />
           </div>
           <div>
@@ -316,10 +276,13 @@ export default function WalkCapturePanel({
               <MapPin size={18} className={startAnchor ? 'text-emerald-800' : 'text-text-muted'} />
               <div>
                 <div className="font-medium text-text-primary">
-                  {startAnchor ? `Start Anchor: (${Math.round(startAnchor.x)}, ${Math.round(startAnchor.y)})` : 'Tap canvas to set start anchor'}
+                  {startAnchor
+                    ? `Start Anchor: (${Math.round(startAnchor.x)}, ${Math.round(startAnchor.y)})`
+                    : 'Tap canvas to set start anchor'}
                 </div>
                 <div className="text-[11px] text-text-secondary">
-                  {startAnchor?.label || (startAnchor ? 'Known starting point' : 'Tap any corridor node, door, or position')}
+                  {startAnchor?.label ||
+                    (startAnchor ? 'Known starting point' : 'Tap any corridor node, door, or position')}
                 </div>
               </div>
             </div>
@@ -333,32 +296,23 @@ export default function WalkCapturePanel({
           {/* Facing Direction Alignment */}
           {startAnchor && (
             <div className="p-3 rounded-2xl bg-slate-50 border border-border space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-text-secondary">
-                  <Compass size={16} className="text-blue-800" />
-                  <span>Facing Direction: <strong className="text-text-primary">{Math.round(facingAngle)}°</strong></span>
-                </div>
-                <button
-                  onClick={() => {
-                    // Set current compass heading as facing direction
-                    if (onSetFacingAngle) {
-                      onSetFacingAngle(compassHeading || 0);
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 text-[11px] font-semibold transition-colors cursor-pointer"
-                >
-                  Set Facing Direction
-                </button>
-              </div>
-              <p className="text-[11px] text-text-secondary leading-relaxed">
-                Face physically down the corridor you are about to walk, then tap "Set Facing Direction" to align your phone's compass with the corridor.
-              </p>
+              <WalkCalibration
+                angle={facingAngle}
+                onAngle={onSetFacingAngle}
+                stride={stepLengthMeters}
+                onStride={setStepLengthMeters}
+              />
             </div>
           )}
 
+          {!calibrated && (
+            <p role="status">
+              Use Set scale with a measured distance on this floor before recording a walk.
+            </p>
+          )}
           {/* Start Button */}
           <button
-            disabled={!startAnchor}
+            disabled={!startAnchor || !calibrated || facingAngle === null}
             onClick={handleStartWalking}
             className={`w-full py-3.5 rounded-2xl font-bold text-sm transition-all shadow-lg flex items-center justify-center gap-2 ${
               startAnchor
@@ -387,10 +341,13 @@ export default function WalkCapturePanel({
             </div>
             <div className="p-2 rounded-xl bg-slate-50 border border-border">
               <div className="text-[10px] text-text-secondary uppercase font-medium">Heading</div>
-              <div className="text-base font-bold text-blue-800 mt-0.5">{Math.round(currentHeading)}°</div>
+              <div className="text-base font-bold text-blue-800 mt-0.5">
+                {Math.round(currentHeading)}°
+              </div>
             </div>
           </div>
 
+          <p role="status">{trackingMessages[sensorStatus]}</p>
           {/* Quick Inline Node Type Selector */}
           <div>
             <div className="text-[10px] text-text-secondary uppercase font-semibold mb-1.5 flex items-center justify-between">
@@ -405,7 +362,10 @@ export default function WalkCapturePanel({
                   style={{
                     backgroundColor: selectedNodeType === nt.id ? `${nt.color}35` : 'transparent',
                     borderColor: selectedNodeType === nt.id ? nt.color : 'transparent',
-                    color: selectedNodeType === nt.id ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                    color:
+                      selectedNodeType === nt.id
+                        ? 'var(--color-text-primary)'
+                        : 'var(--color-text-secondary)',
                   }}
                   className="py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer text-center truncate"
                 >
@@ -453,6 +413,7 @@ export default function WalkCapturePanel({
 
             {/* Finish Here Button */}
             <button
+              disabled={stepCount === 0}
               onClick={handleFinishWalking}
               className="flex-1 py-2.5 px-4 rounded-xl bg-red-600/80 hover:bg-red-600 text-white font-semibold text-xs transition-colors shadow-md flex items-center justify-center gap-1.5 cursor-pointer ml-auto"
             >
@@ -466,53 +427,47 @@ export default function WalkCapturePanel({
       {/* PHASE 3: REVIEW & COMMIT */}
       {phase === 'review' && (
         <div className="space-y-3 text-xs">
-          {/* Snap Candidate & Drift Correction Card */}
-          {snapCandidate ? (
-            <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/30 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-blue-800">
-                  <Sparkles size={16} />
-                  <span>Snap to Existing Node Detected</span>
-                </div>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-800">
-                  {snapCandidate.distanceMeters}m away
-                </span>
-              </div>
-              <p className="text-[11px] text-text-secondary leading-relaxed">
-                Endpoint is close to <strong className="text-text-primary">{snapCandidate.node.type || 'corridor'} node</strong>.
-                Applying linear drift correction stretches and rotates the recorded path smoothly between verified start and end anchors.
-              </p>
-
-              {/* Drift Correction Toggle */}
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useDriftCorrection}
-                    onChange={(e) => setUseDriftCorrection(e.target.checked)}
-                    className="rounded border-gray-600 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span>Apply Linear Drift Correction</span>
-                </label>
-                {driftStats && (
-                  <span className="text-[10px] text-blue-800 font-mono">
-                    Scale: {driftStats.scaleFactor}x • Rot: {driftStats.rotationDegrees}°
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 flex items-start gap-2">
-              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-              <div>
-                <div className="font-semibold">Unverified Endpoint</div>
-                <div className="text-[11px] text-amber-800/80 mt-0.5">
-                  The endpoint did not snap to any known node. The raw trail will be recorded as-is and may be adjusted manually in Select mode.
-                </div>
-              </div>
-            </div>
+          <label className="block">
+            Where did you actually finish?
+            <select
+              className="input-field"
+              value={
+                useDriftCorrection ? (snapCandidate?.isStart ? 'start' : snapCandidate?.node.id) : ''
+              }
+              onChange={(e) => {
+                const value = e.target.value;
+                const node = value === 'start' ? startAnchor : existingNodes.find((n) => n.id === value);
+                if (!node) {
+                  setUseDriftCorrection(false);
+                  return;
+                }
+                const last = trailPoints.at(-1);
+                setSnapCandidate({
+                  node,
+                  isStart: value === 'start',
+                  distanceMeters: Math.hypot(last.x - node.x, last.y - node.y) / pixelsPerMeter,
+                });
+                setCorrectedData(applyLinearDriftCorrection(startAnchor, node, trailPoints, waypoints));
+                setUseDriftCorrection(true);
+              }}
+            >
+              <option value="">Keep estimated endpoint</option>
+              <option value="start">Back at the starting point (A)</option>
+              {existingNodes
+                .filter((n) => n.id !== startAnchor.nodeId)
+                .map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.label || n.type} ({Math.round(n.x)}, {Math.round(n.y)})
+                  </option>
+                ))}
+            </select>
+          </label>
+          {snapCandidate && (
+            <p>
+              {useDriftCorrection ? 'Endpoint correction' : 'Nearby anchor'} ·{' '}
+              {snapCandidate.distanceMeters.toFixed(2)} m from the estimate.
+            </p>
           )}
-
           {/* Draft Summary Card */}
           <div className="p-3 rounded-2xl bg-slate-50 border border-border flex items-center justify-between">
             <div>

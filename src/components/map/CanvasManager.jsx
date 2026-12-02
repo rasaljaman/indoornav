@@ -809,10 +809,11 @@ export default function CanvasManager({
     if (currentTool === 'walk') {
       const snap = snapPointToElements(rawX, rawY);
       if (onWalkAnchorSelect) {
-        onWalkAnchorSelect({
-          x: snap.x,
-          y: snap.y,
-          type: snap.type === 'door' ? 'room_door' : 'junction',
+        const x = snap.snapped ? snap.x : rawX;
+        const y = snap.snapped ? snap.y : rawY;
+        const node = nodes.find(n => n.x === x && n.y === y);
+        onWalkAnchorSelect({ x, y, nodeId: node?.id,
+          type: node?.type || (snap.type === 'door' ? 'room_door' : 'junction'),
         });
       }
       return;
