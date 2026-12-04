@@ -120,7 +120,7 @@ export class PositionTracker {
   }
 
   static async requestPermission({ requireOrientation = true } = {}) {
-    if (!window.isSecureContext || !window.DeviceMotionEvent) return { granted: false };
+    if (!window.isSecureContext || (!window.DeviceMotionEvent && !window.Accelerometer)) return { granted: false };
     try {
       const results = await Promise.all(
         [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((api) =>
@@ -166,6 +166,14 @@ export class PositionTracker {
     this.orientationSource = null;
     this.lastOrientation = null;
     this.lastMotion = null;
+    this.lastSample = null;
+    this.sampleCount = 0;
+    this.peakAcceleration = 0;
+    this.sampleSource = null;
+    this.sensorError = null;
+    this.lastDirectReading = -Infinity;
+    this.distanceWalked = 0;
+    this.stepsAtAlignment = this.stepCount;
     this.lastStep = -Infinity;
     this.lastSignal = 0;
     this.reportedHeading = this.heading;
@@ -205,6 +213,12 @@ export class PositionTracker {
       heading: this.heading,
       stepCount: this.stepCount,
       status: this.status,
+      samples: this.sampleCount,
+      peakAcceleration: this.peakAcceleration,
+      source: this.sampleSource,
+      sensorError: this.sensorError,
+      mappedMetres: this.distanceWalked,
+      stepsSinceAlignment: this.stepCount - this.stepsAtAlignment,
       fixedHeading: this.allowFixedHeading && !this.hasBearing,
       edgeNodes: this.edge?.map((n) => n.id),
       nodeId: this.node?.id,
@@ -220,6 +234,27 @@ export class PositionTracker {
     window.addEventListener('deviceorientation', this.handleDeviceOrientation);
     window.addEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
     document.addEventListener('visibilitychange', this.onVisibility);
+    // Read gravity-inclusive acceleration directly on supporting browsers. Keep motion
+    // events for heading and as a fallback when the direct stream is absent or stalls.
+    if (typeof window.Accelerometer === 'function') {
+      try {
+        const sensor = new window.Accelerometer({ frequency: 50 });
+        this.directSensor = sensor;
+        sensor.onreading = () => {
+          if (!this.isTracking || ![sensor.x,sensor.y,sensor.z].every(Number.isFinite) ||
+              Math.hypot(sensor.x,sensor.y,sensor.z) < 1) return;
+          this.lastDirectReading = performance.now();
+          this.processAcceleration(this.lastDirectReading, sensor, null, 'Accelerometer');
+        };
+        sensor.onerror = event => {
+          this.sensorError = event.error?.name;
+          this.lastDirectReading = -Infinity;
+        };
+        sensor.start();
+      } catch (error) {
+        this.sensorError = error.name;
+      }
+    }
     this.sensorTimer = window.setInterval(() => {
       if (
         ((!this.hasBearing && !this.allowFixedHeading) ||
@@ -229,13 +264,19 @@ export class PositionTracker {
       ) {
         this.status = 'missing';
         this.peakTime = null;
-        this.notifyUpdate();
       }
-    }, 3000);
+      this.notifyUpdate();
+    }, 1000);
   }
   stop() {
     if (!this.isTracking) return;
     window.clearInterval(this.sensorTimer);
+    if (this.directSensor) {
+      this.directSensor.onreading = null;
+      this.directSensor.onerror = null;
+      this.directSensor.stop();
+      this.directSensor = null;
+    }
     window.removeEventListener('devicemotion', this.handleDeviceMotion);
     window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
     window.removeEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
@@ -288,6 +329,25 @@ export class PositionTracker {
         if (Math.abs(wrap(this.heading - this.reportedHeading + 180) - 180) > 0.5) this.notifyUpdate();
       }
     }
+    if (performance.now() - this.lastDirectReading > 500) {
+      this.processAcceleration(now, g, a, 'Device motion');
+    }
+  }
+
+  processAcceleration(now, g, a, source) {
+    const valid = v => v && [v.x,v.y,v.z].every(Number.isFinite);
+    const gLength = valid(g) ? Math.hypot(g.x,g.y,g.z) : 0;
+    if (gLength <= 1 && !valid(a)) return;
+    if (this.sampleSource !== source) {
+      this.peakTime = null;
+      this.gravityBaseline = null;
+      this.lastSample = null;
+      this.lastSignal = 0;
+    }
+    const dt = this.lastSample === null ? 0 : (now - this.lastSample) / 1000;
+    this.lastSample = now;
+    this.sampleSource = source;
+    this.sampleCount++;
     let signal;
     if (gLength > 1) {
       this.gravityBaseline ??= gLength;
@@ -300,9 +360,12 @@ export class PositionTracker {
         if (now - this.lastLinearActivity < 400) signal = (a.x * g.x + a.y * g.y + a.z * g.z) / gLength;
       }
     } else if (valid(a)) {
-      signal = a.z; // Screen-up grip, as prompted during alignment.
+      // Linear acceleration without gravity has no vertical reference. Use the
+      // magnitude so holding the phone upright does not discard every footfall.
+      signal = Math.hypot(a.x, a.y, a.z);
     } else return;
     this.lastAccelerationAt = performance.now();
+    this.peakAcceleration = Math.max(this.peakAcceleration, Math.abs(signal));
     if (!this.hasBearing && !this.allowFixedHeading) return;
     if (this.status === 'waiting' || this.status === 'missing') {
       this.status = 'ready';
@@ -310,7 +373,7 @@ export class PositionTracker {
     }
     if (dt > 0.35 || dt < 0) this.peakTime = null;
     // Hysteresis: accept a gentle rise only after it falls again, once per footfall.
-    const riseThreshold = 0.65;
+    const riseThreshold = 0.48;
     if (
       this.peakTime === null &&
       signal >= riseThreshold &&
@@ -323,7 +386,8 @@ export class PositionTracker {
       if (age > 380) this.peakTime = null;
       else if (signal <= 0.25) {
         this.peakTime = null;
-        if (age >= 25) this.recordStep(now);
+        // At 50–60 Hz a brief heel strike can rise and release on consecutive samples.
+        if (age >= 12) this.recordStep(now);
       }
     }
     this.lastSignal = signal;
@@ -374,6 +438,7 @@ export class PositionTracker {
       }
     }
     this.snappedPosition = point;
+    this.distanceWalked += (length - remaining) / this.pixelsPerMeter;
     this.status = remaining >= length - 0.001 ? 'off-path' : 'ready';
   }
 

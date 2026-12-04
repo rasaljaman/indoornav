@@ -516,7 +516,11 @@
 .atlas-visitor .atlas-bar > label { font-size: 12px; }
 .atlas-visitor .atlas-bar select { border-color: var(--line); border-radius: 9px; font-size: 13px; }
 .venue-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(265px,330px); align-items: start; border: 1px solid var(--line); border-radius: 17px; overflow: hidden; background: #fff; }
-.venue-map { min-width: 0; background: #e6edf2; }
+.venue-map { position: relative; min-width: 0; background: #e6edf2; }
+.venue-map > .walking-map-start { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; border-radius: 22px; color: white; background: #155dcc; padding: 9px 16px; }
+.walking-readings { font-size: 13px; font-variant-numeric: tabular-nums; }
+.motion-check { max-width: 32rem; margin: 2rem auto; padding: 1.25rem; }
+.motion-check > * { margin-bottom: 1rem; }
 .venue-map .atlas-canvas,.visitor-floor-canvas { border: none; border-radius: 0; min-height: 0; }
 .atlas-visitor .venue-map .atlas-canvas { border: none; border-radius: 0; background: #e7edf0; }
 .venue-map .atlas-canvas > svg,.visitor-floor-canvas,.map-awaiting { height: clamp(400px,65dvh,720px); }

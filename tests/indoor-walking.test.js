@@ -20,6 +20,32 @@ const a = { id: 'a', x: 0, y: 0 },
 const edge = (from_node, to_node) => ({ from_node, to_node });
 const triangle = [edge('a', 'b'), edge('b', 'c'), edge('c', 'a')];
 
+test('counts brief 60 Hz footfalls across ten minutes and does not move during a stationary interval', () => {
+  const t = new PositionTracker({pixelsPerMeter:1,stepLengthMeters:0.65});
+  t.reset(0,0,90);
+  t.align(90,true);
+  for (let frame=0;frame<36000;frame++) {
+    const phase=frame%30;
+    const z=phase===10 ? 0.60 : phase===13 ? -0.3 : 0.04;
+    t.handleDeviceMotion(motion(frame*1000/60,z));
+  }
+  assert.equal(t.stepCount,1200);
+  for (let frame=36000;frame<36600;frame++) t.handleDeviceMotion(motion(frame*1000/60,0.08));
+  assert.equal(t.stepCount,1200);
+});
+
+test('an upright phone with only linear acceleration still advances the walking marker', () => {
+  const t = new PositionTracker({nodes:[a,b],edges:[edge('a','b')],pixelsPerMeter:1,stepLengthMeters:0.5});
+  t.reset(0,0,90,'a');
+  t.align(90,true);
+  for(const [i,y] of [0,0.9,0.7,0.1,0].entries()) {
+    t.handleDeviceMotion({timeStamp:100+i*20,acceleration:{x:0,y,z:0}});
+  }
+  close(t.snappedPosition.x,0.5);
+  assert.equal(t.sampleCount,5);
+  close(t.distanceWalked,0.5);
+});
+
 test('closing a walk after checking in at B keeps the surveyed A-to-B segment fixed', () => {
   const trail = [a, {x:2,y:0}, b, c, {x:0.8,y:0.1}];
   const marks = captureWaypoints(trail, [{trailIndex:2, verifiedNodeId:'b'}], 0.18);

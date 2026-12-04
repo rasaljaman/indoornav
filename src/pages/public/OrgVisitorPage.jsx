@@ -1,5 +1,6 @@
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import WalkCalibration from '../../components/map/WalkCalibration';
+import PhoneMotionCheck from '../../components/map/PhoneMotionCheck';
 import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -28,6 +29,8 @@ import '../../atlas.css';
 const EMPTY = [];
 export default function OrgVisitorPage() {
   const { orgSlug } = useParams();
+  const [params] = useSearchParams();
+  if (params.get('check') === 'motion') return <PhoneMotionCheck mapUrl={'/' + encodeURIComponent(orgSlug)} />;
   return <VenueView key={orgSlug} slug={orgSlug} />;
 }
 
@@ -53,6 +56,16 @@ function VenueView({ slug }) {
   const [alignment, setAlignment] = useState(null);
   const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
+  const walkingOnScreen = tracking && live?.status !== 'paused';
+  useEffect(() => {
+    if (!walkingOnScreen || !navigator.wakeLock) return;
+    let ended = false, lock;
+    navigator.wakeLock.request('screen').then(acquired => {
+      if (ended) void acquired.release();
+      else lock = acquired;
+    }).catch(() => { /* The browser can decline in power-saving mode. */ });
+    return () => { ended = true; void lock?.release(); };
+  }, [walkingOnScreen]);
   useEffect(() => listenNetworkStatus(setOnline), []);
   useEffect(() => {
     let active = true;
@@ -72,6 +85,10 @@ function VenueView({ slug }) {
     };
   }, [slug]);
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
+  const anchorLevel = venue?.levels.find(level => level.id === anchor?.floor_id);
+  const anchorScale = anchorLevel?.id.startsWith('grounds/')
+    ? 1 : anchorLevel?.map_width / anchorLevel?.real_width_m;
+  const measured = Number.isFinite(anchorScale) && anchorScale > 0;
   const anchorAt = useCallback((n, place) => {
     setAnchor({...n});
     setTracking(false);
@@ -99,15 +116,12 @@ function VenueView({ slug }) {
     [data, anchorAt],
   );
   useEffect(() => {
-    if (!anchor || !data) return;
-    const floor = getFloorDataFromOrgData(data, anchor.floor_id);
+    if (!anchor || !venue) return;
     const t = new PositionTracker({
       constrainToGraph: true,
-      nodes: floor.nodes,
-      edges: floor.edges,
-      pixelsPerMeter: floor.floor.real_width_m
-        ? floor.floor.map_width / floor.floor.real_width_m
-        : 1,
+      nodes: venue.nodes.filter(n => n.floor_id === anchor.floor_id),
+      edges: venue.edges,
+      pixelsPerMeter: measured ? anchorScale : 1,
     });
     tracker.current = t;
     const unsub = t.onUpdate((p) => setLive({ ...p, floor_id: anchor.floor_id }));
@@ -118,7 +132,7 @@ function VenueView({ slug }) {
       unsub();
       tracker.current = null;
     };
-  }, [anchor, data]);
+  }, [anchor, venue, anchorScale, measured]);
   useEffect(() => {
     tracker.current?.setStepLength(stride);
   }, [stride, anchor]);
@@ -194,9 +208,9 @@ function VenueView({ slug }) {
   }
   function setEndpoint(start) {
     if (start) {
-      const indoorStart = floors.some(f => f.id === selected.layer) && endpoint(selected);
-      if (indoorStart) {
-        anchorAt(indoorStart, selected);
+      const startPoint = endpoint(selected);
+      if (startPoint) {
+        anchorAt(startPoint, selected);
       } else {
         setFrom(selected);
         setAnchor(null);
@@ -214,26 +228,25 @@ function VenueView({ slug }) {
   const endpoint = (p) => p?.pin || venue?.nodes.find((n) => n.id === p?.nodeId);
   const end = endpoint(to);
   const endFloor = floors.find(f=>f.id===end?.floor_id);
-  const anchorFloor = floors.find(f => f.id === anchor?.floor_id);
   const directionPoint = !tracking && live?.floor_id === anchor?.floor_id ? live : null;
   const walkingDirections = useMemo(() => {
-    if (!anchor || !data) return [];
+    if (!anchor || !venue) return [];
     const point = directionPoint || anchor;
     const nodeId = directionPoint ? directionPoint.nodeId : anchor.id;
     const exits = new Set(point.edgeNodes || []);
     if (!exits.size) {
-      for (const edge of data.edges) {
+      for (const edge of venue.edges) {
         if (edge.from_node === nodeId) exits.add(edge.to_node);
         if (edge.to_node === nodeId) exits.add(edge.from_node);
       }
     }
-    return data.nodes.filter(n => exits.has(n.id) && n.floor_id === anchor.floor_id &&
+    return venue.nodes.filter(n => exits.has(n.id) && n.floor_id === anchor.floor_id &&
       (n.x !== point.x || n.y !== point.y)).map(n => {
       const angle = Math.round(mapBearing(point, n)) % 360;
       const direction = ['Up','Upper right','Right','Lower right','Down','Lower left','Left','Upper left'][Math.round(angle / 45) % 8];
       return { id: n.id, angle, label: n.label ? n.label + ' · ' + direction : direction + ' · ' + angle + '°' };
     });
-  }, [anchor, data, directionPoint]);
+  }, [anchor, venue, directionPoint]);
 
   async function startWalking(heading) {
     const t = tracker.current;
@@ -270,7 +283,7 @@ function VenueView({ slug }) {
     Math.hypot(live.x - end.x, live.y - end.y) <
       (endFloor?.real_width_m
         ? (endFloor.map_width / endFloor.real_width_m) * stride / 2
-        : 20);
+        : end.floor_id.startsWith('grounds/') ? stride / 2 : 20);
   if (!data)
     return (
       <main className="atlas">
@@ -406,6 +419,16 @@ function VenueView({ slug }) {
       </div>
       <div className="venue-layout">
         <div className="venue-map">
+          {anchor?.floor_id === layer && !tracking && measured && walkingDirections.length > 0 &&
+            <button className="walking-map-start" onClick={() => {
+              if (walkingDirections.length === 1) {
+                startWalking(walkingDirections[0].angle);
+                return;
+              }
+              const first = document.querySelector('.visitor-tracking > .walk-directions button');
+              first?.focus({preventScroll:true});
+              first?.scrollIntoView({block:'center',behavior:'smooth'});
+            }}>{walkingDirections.length === 1 ? 'Walk · ' + walkingDirections[0].label : 'Choose walking direction'}</button>}
           {floorMap ? (
             <VisitorMap
               key={floor.id}
@@ -433,7 +456,7 @@ function VenueView({ slug }) {
               features={features.filter((f) => f.compound_id === compound.id)}
               selected={selected?.id}
               route={segment?.nodes}
-              origin={from?.layer === layer ? endpoint(from) : null}
+              origin={live?.floor_id === layer ? live : from?.layer === layer ? endpoint(from) : null}
               destination={
                 selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
               }
@@ -452,14 +475,14 @@ function VenueView({ slug }) {
             <section className="visitor-tracking">
               <h2>{tracking ? 'Walking position' : 'Start live walking'} · {layerName(anchor.floor_id)}</h2>
               {!tracking ? (
-                !(anchorFloor?.real_width_m > 0 && anchorFloor?.map_width > 0) ?
+                !measured ?
                   <p>The floor needs a measured scale before it can show walking distance.</p> :
                 !walkingDirections.length ?
                   <p>This point has no connected walking path. Choose a point on a mapped corridor or scan another QR.</p> :
                 <>
                   <p>Stand at the blue marker. Point the top of your phone along the corridor, then tap the direction you face to start.</p>
                   <div className="walk-directions">{walkingDirections.map(d =>
-                    <button type="button" key={d.id} onClick={() => startWalking(d.angle)}>{d.label}</button>
+                    <button type="button" key={d.id} onClick={() => startWalking(d.angle)}>Start walking · {d.label}</button>
                   )}</div>
                   <details><summary>Step length and other directions</summary>
                     <WalkCalibration angle={alignment} onAngle={setAlignment} stride={stride} onStride={setStride} directions={walkingDirections} />
@@ -467,7 +490,15 @@ function VenueView({ slug }) {
                   </details>
                 </>
               ) : <>
-                <p role="status">{trackingMessages[live?.status]} · {live?.stepCount || 0} steps</p>
+                <p role="status">{live?.status === 'missing' && live?.sensorError === 'NotAllowedError'
+                  ? 'Motion access is blocked. Allow motion sensors in Chrome site settings, then start again.'
+                  : trackingMessages[live?.status]} · {live?.stepCount || 0} steps</p>
+                <p className="walking-readings">{live?.samples
+                  ? `${live.source} · ${live.samples} readings · ${live.mappedMetres.toFixed(1)} m along the map since alignment`
+                  : 'Waiting for the first motion reading from this phone.'}</p>
+                {live?.samples >= 60 && live.stepsSinceAlignment === 0 && <p>Motion data is reaching the map. Walk a few normal steps with the phone in your hand.</p>}
+                {(live?.status === 'missing' || (live?.samples >= 60 && live.stepsSinceAlignment === 0)) &&
+                  <a href="?check=motion">Test phone motion for 10 seconds</a>}
                 {live?.fixedHeading && live?.status === 'ready' && <p>Using your selected direction. Set a new direction when you turn.</p>}
                 <div className="atlas-row">
                   <button onClick={chooseDirectionAgain}>{live?.status === 'paused' ? 'Resume at this spot' : 'Set walking direction'}</button>
