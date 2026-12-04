@@ -610,5 +610,6 @@
 .walk-directions button,.walk-calibration details button { padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 7px; }
 .walk-directions button[aria-pressed=true] { background: #dcecff; color: #064cb3; }
 .walk-calibration details { margin: 0; }
-.visitor-tracking { margin-top: 16px; }
+.visitor-tracking { margin: 0 0 16px; display: grid; gap: 8px; }
+.visitor-tracking > .walk-directions button { min-height: 44px; padding: 8px 14px; background: #e8f1ff; border-color: #bdd4fa; color: #154b9f; font-weight: 600; }
 .visitor-tracking > button { margin-top: 10px; }

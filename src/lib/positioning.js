@@ -119,15 +119,15 @@ export class PositionTracker {
     );
   }
 
-  static async requestPermission() {
+  static async requestPermission({ requireOrientation = true } = {}) {
     if (!window.isSecureContext || !window.DeviceMotionEvent) return { granted: false };
     try {
       const results = await Promise.all(
         [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((api) =>
-          typeof api?.requestPermission === 'function' ? api.requestPermission() : 'granted',
+          typeof api?.requestPermission === 'function' ? api.requestPermission().catch(() => 'denied') : 'granted',
         ),
       );
-      return { granted: results.every((value) => value === 'granted') };
+      return { granted: results[0] === 'granted' && (!requireOrientation || results[1] === 'granted') };
     } catch {
       return { granted: false };
     }
@@ -152,8 +152,14 @@ export class PositionTracker {
     if (value > 0) this.stepLengthMeters = value;
   }
 
-  reset(x = 0, y = 0, heading = 0, nodeId = null) {
+  reset(x = 0, y = 0, heading = 0, nodeId = null, edgeNodes = null) {
     this.stepCount = 0;
+    this.align(heading);
+    this.reanchor(x, y, nodeId, edgeNodes);
+  }
+
+  align(heading, allowFixedHeading = false) {
+    this.allowFixedHeading = allowFixedHeading;
     this.heading = wrap(heading);
     this.sensorOrigin = null;
     this.mapOrigin = this.heading;
@@ -165,17 +171,22 @@ export class PositionTracker {
     this.reportedHeading = this.heading;
     this.peakTime = null;
     this.gravityBaseline = null;
+    this.lastLinearActivity = -Infinity;
     this.lastAccelerationAt = null;
     this.hasBearing = false;
     this.status = 'waiting';
-    this.reanchor(x, y, nodeId);
   }
 
-  reanchor(x, y, nodeId = null) {
+  reanchor(x, y, nodeId = null, edgeNodes = null) {
     this.rawPosition = { x, y };
     this.snappedPosition = { x, y };
     this.node = this.nodes.find((n) => (nodeId ? n.id === nodeId : distance(n, { x, y }) < 0.001));
     this.edge = null;
+    if (!this.node && edgeNodes?.length === 2) {
+      const first = this.nodes.find(n => n.id === edgeNodes[0]);
+      const second = this.neighbours.get(first?.id)?.find(n => n.id === edgeNodes[1]);
+      if (second) this.edge = [first, second];
+    }
     this.hasInitialPosition = true;
     this.notifyUpdate();
   }
@@ -194,6 +205,7 @@ export class PositionTracker {
       heading: this.heading,
       stepCount: this.stepCount,
       status: this.status,
+      fixedHeading: this.allowFixedHeading && !this.hasBearing,
       edgeNodes: this.edge?.map((n) => n.id),
       nodeId: this.node?.id,
     };
@@ -210,7 +222,7 @@ export class PositionTracker {
     document.addEventListener('visibilitychange', this.onVisibility);
     this.sensorTimer = window.setInterval(() => {
       if (
-        (!this.hasBearing ||
+        ((!this.hasBearing && !this.allowFixedHeading) ||
           this.lastAccelerationAt === null ||
           performance.now() - this.lastAccelerationAt > 3000) &&
         this.status !== 'missing'
@@ -277,18 +289,21 @@ export class PositionTracker {
       }
     }
     let signal;
-    if (valid(a) && gLength > 1) {
-      signal = (a.x * g.x + a.y * g.y + a.z * g.z) / gLength;
-    } else if (gLength > 1) {
+    if (gLength > 1) {
       this.gravityBaseline ??= gLength;
       this.gravityBaseline +=
         (gLength - this.gravityBaseline) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.15) / 1.2));
       signal = gLength - this.gravityBaseline;
+      // Some phones supply a zero-filled linear stream alongside real gravity-inclusive motion.
+      if (valid(a)) {
+        if (Math.hypot(a.x, a.y, a.z) > 0.04) this.lastLinearActivity = now;
+        if (now - this.lastLinearActivity < 400) signal = (a.x * g.x + a.y * g.y + a.z * g.z) / gLength;
+      }
     } else if (valid(a)) {
       signal = a.z; // Screen-up grip, as prompted during alignment.
     } else return;
     this.lastAccelerationAt = performance.now();
-    if (!this.hasBearing) return;
+    if (!this.hasBearing && !this.allowFixedHeading) return;
     if (this.status === 'waiting' || this.status === 'missing') {
       this.status = 'ready';
       this.notifyUpdate();
@@ -422,16 +437,21 @@ export function captureWaypoints(trail, marks, tolerance) {
 export function applyLinearDriftCorrection(start, end, trail, waypoints) {
   const last = trail.at(-1);
   if (!last) return { correctedTrail: trail, correctedWaypoints: waypoints };
+  // A later check-in must preserve the geometry up to the last confirmed landmark.
+  const from = waypoints.reduce((index, point) =>
+    point.verifiedNodeId && point.trailIndex < trail.length - 1 ? Math.max(index, point.trailIndex) : index, 0);
+  const origin = from === 0 ? start : trail[from];
   const lengths = [0];
   for (let i = 1; i < trail.length; i++) lengths.push(lengths[i - 1] + distance(trail[i - 1], trail[i]));
-  const total = lengths.at(-1);
+  const total = lengths.at(-1) - lengths[from];
   const correct = (point, index) => {
-    const fraction = total ? lengths[index] / total : 0;
+    if (index < from) return point;
+    const fraction = total ? (lengths[index] - lengths[from]) / total : 0;
     const startWeight = 1 - fraction;
     return {
       ...point,
-      x: point.x + (start.x - trail[0].x) * startWeight + (end.x - last.x) * fraction,
-      y: point.y + (start.y - trail[0].y) * startWeight + (end.y - last.y) * fraction,
+      x: point.x + (origin.x - trail[from].x) * startWeight + (end.x - last.x) * fraction,
+      y: point.y + (origin.y - trail[from].y) * startWeight + (end.y - last.y) * fraction,
     };
   };
   return {

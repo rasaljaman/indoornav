@@ -89,6 +89,8 @@ export default function VisitorMap({
   edges = [],
   currentLocationNodeId = null,
   liveLocation = null, // { x, y, heading }
+  walking = false,
+  pixelsPerMetre = null,
   path = [],
   onPickRoom, onPickPoint, target,
 }) {
@@ -105,10 +107,10 @@ export default function VisitorMap({
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isAnimating, setIsAnimating] = useState(false);
 
-  // Smooth Live Position State & Ref
-  const [displayPos, setDisplayPos] = useState(null);
-  const displayPosRef = useRef(null);
-  const animFrameRef = useRef(null);
+  const displayPos = useMemo(() => liveLocation ||
+    nodes.find(n => n.id === currentLocationNodeId) || null, [liveLocation, nodes, currentLocationNodeId]);
+  const followWalk = useRef(false);
+  const walkViewportInitialized = useRef(false);
 
   // Radar Pulse State
   const [pulseRadius, setPulseRadius] = useState(12);
@@ -130,77 +132,6 @@ export default function VisitorMap({
     img.crossOrigin = 'anonymous';
     img.onload = () => setImage(img);
   }, [blueprintUrl]);
-
-  // Smooth interpolation for live position & heading
-  useEffect(() => {
-    let target = null;
-    if (liveLocation && typeof liveLocation.x === 'number' && typeof liveLocation.y === 'number') {
-      target = {
-        x: liveLocation.x,
-        y: liveLocation.y,
-        heading: liveLocation.heading ?? 0
-      };
-    } else if (currentLocationNodeId) {
-      const node = nodes.find(n => n.id === currentLocationNodeId);
-      if (node) {
-        target = {
-          x: node.x,
-          y: node.y,
-          heading: 0
-        };
-      }
-    }
-
-    if (!target) { displayPosRef.current=null; setDisplayPos(null); return; }
-
-    // Instant snap for the very first reading
-    if (!displayPosRef.current || liveLocation?.stepCount === 0) {
-      displayPosRef.current = target;
-      setDisplayPos(target);
-      return;
-    }
-
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-    }
-
-    const animate = () => {
-      const cur = displayPosRef.current;
-      if (!cur) return;
-
-      const dx = target.x - cur.x;
-      const dy = target.y - cur.y;
-      const dist = Math.hypot(dx, dy);
-
-      // Shortest path circular angle difference for heading
-      const diffHeading = ((target.heading - cur.heading + 540) % 360) - 180;
-
-      if (dist < 0.2 && Math.abs(diffHeading) < 0.3) {
-        displayPosRef.current = target;
-        setDisplayPos(target);
-        return;
-      }
-
-      // Smooth lerp factor (~15% per frame at 60fps)
-      const nextPos = {
-        x: cur.x + dx * 0.15,
-        y: cur.y + dy * 0.15,
-        heading: (cur.heading + diffHeading * 0.15 + 360) % 360
-      };
-
-      displayPosRef.current = nextPos;
-      setDisplayPos(nextPos);
-      animFrameRef.current = requestAnimationFrame(animate);
-    };
-
-    animFrameRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
-    };
-  }, [liveLocation, currentLocationNodeId, nodes]);
 
   // Radar Pulse Loop
   useEffect(() => {
@@ -276,6 +207,7 @@ export default function VisitorMap({
 
   const nodeIndex=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
   useEffect(() => {
+    if (walking) return;
     const points=path.map(id=>nodeIndex.get(id)).filter(Boolean);
     if(points.length < 2) { fitToContent(); return; }
     const xs=points.map(n=>n.x), ys=points.map(n=>n.y);
@@ -283,7 +215,28 @@ export default function VisitorMap({
     const scale=Math.min(4,(dimensions.width-72)/Math.max(1,right-left),(dimensions.height-72)/Math.max(1,bottom-top));
     setScale(scale);
     setPosition({x:dimensions.width/2-(left+right)/2*scale,y:dimensions.height/2-(top+bottom)/2*scale});
-  }, [path,nodeIndex,dimensions,fitToContent]);
+  }, [walking,path,nodeIndex,dimensions,fitToContent]);
+  useEffect(() => {
+    if (!walking) {
+      walkViewportInitialized.current = false;
+      followWalk.current = false;
+      return;
+    }
+    if (!displayPos || !pixelsPerMetre) return;
+    const first = !walkViewportInitialized.current;
+    walkViewportInitialized.current = true;
+    if (first) followWalk.current = true;
+    if (!followWalk.current) return;
+    // Show about 15 metres on the short axis. Keep the map still until the marker nears an edge.
+    const shortSide = Math.min(dimensions.width, dimensions.height);
+    const zoom = first ? Math.max(scale, Math.min(20, shortSide / (15 * pixelsPerMetre))) : scale;
+    const x = displayPos.x * zoom + position.x, y = displayPos.y * zoom + position.y;
+    const margin = shortSide * 0.15;
+    if (first || x < margin || y < margin || x > dimensions.width-margin || y > dimensions.height-margin) {
+      setScale(zoom);
+      setPosition({x: dimensions.width/2 - displayPos.x*zoom, y: dimensions.height/2 - displayPos.y*zoom});
+    }
+  }, [walking, displayPos, pixelsPerMetre, scale, position, dimensions]);
   // Recenter helper: focus on live user location or re-fit content
   const handleRecenter = useCallback(() => {
     const target =
@@ -291,13 +244,14 @@ export default function VisitorMap({
       (currentLocationNodeId ? nodes.find((n) => n.id === currentLocationNodeId) : null);
 
     if (target && stageRef.current) {
+      followWalk.current = walking;
       const targetX = dimensions.width / 2 - target.x * scale;
       const targetY = dimensions.height / 2 - target.y * scale;
       setPosition({ x: targetX, y: targetY });
     } else {
       fitToContent();
     }
-  }, [displayPos, currentLocationNodeId, nodes, dimensions, scale, fitToContent]);
+  }, [displayPos, currentLocationNodeId, nodes, dimensions, scale, fitToContent, walking]);
 
   // Handle Zoom
   const handleWheel = useCallback((e) => {
@@ -315,7 +269,7 @@ export default function VisitorMap({
     };
 
     const newScale = e.evt.deltaY > 0 ? oldScale / scaleBy : oldScale * scaleBy;
-    const clampedScale = Math.max(0.2, Math.min(newScale, 5));
+    const clampedScale = Math.max(0.2, Math.min(newScale, 20));
 
     setScale(clampedScale);
     setPosition({
@@ -402,7 +356,7 @@ export default function VisitorMap({
   // Directional wedge start angle in Konva degrees
   // Konva 0° is +X (East). Our heading 0° is North (-90° Konva).
   // A 60° beam centered on heading starts at (heading - 90 - 30) = (heading - 120)
-  const wedgeRotation = displayPos ? (displayPos.heading - 120) : 0;
+  const wedgeRotation = (displayPos?.heading ?? 0) - 120;
 
   return (
     <div ref={containerRef} className="visitor-floor-canvas w-full overflow-hidden relative" style={{ background: THEME.background }}>
@@ -418,6 +372,7 @@ export default function VisitorMap({
         y={position.y}
         onWheel={handleWheel}
         draggable
+        onDragStart={() => { followWalk.current = false; }}
         onDragEnd={(e) => {
           setPosition({ x: e.target.x(), y: e.target.y() });
         }}
@@ -602,7 +557,7 @@ export default function VisitorMap({
           {displayPos && (
             <Group key="live-tracking-marker">
               {/* Directional Flashlight / Heading Beam */}
-              <Wedge
+              {walking && <Wedge
                 x={displayPos.x}
                 y={displayPos.y}
                 radius={42 / scale}
@@ -610,7 +565,7 @@ export default function VisitorMap({
                 rotation={wedgeRotation}
                 fill="rgba(59, 130, 246, 0.22)"
                 listening={false}
-              />
+              />}
 
               {/* Pulsing Radar Signal Ring */}
               <Circle
@@ -647,7 +602,7 @@ export default function VisitorMap({
               <Text
                 x={displayPos.x - (14 / scale)}
                 y={displayPos.y + (10 / scale)}
-                text={liveLocation ? "You" : "Start"}
+                text={walking ? "You" : "Start"}
                 fontSize={10 / scale}
                 fill="#1D4ED8"
                 fontStyle="bold"
@@ -669,7 +624,7 @@ export default function VisitorMap({
           <LocateFixed size={18} />
         </button>
         <button 
-          onClick={() => setScale(s => Math.min(s * 1.4, 5))}
+          onClick={() => setScale(s => Math.min(s * 1.4, 20))}
           title="Zoom In"
           aria-label="Zoom in"
         ><Plus size={18} /></button>

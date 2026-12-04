@@ -20,6 +20,41 @@ const a = { id: 'a', x: 0, y: 0 },
 const edge = (from_node, to_node) => ({ from_node, to_node });
 const triangle = [edge('a', 'b'), edge('b', 'c'), edge('c', 'a')];
 
+test('closing a walk after checking in at B keeps the surveyed A-to-B segment fixed', () => {
+  const trail = [a, {x:2,y:0}, b, c, {x:0.8,y:0.1}];
+  const marks = captureWaypoints(trail, [{trailIndex:2, verifiedNodeId:'b'}], 0.18);
+  const {correctedTrail,correctedWaypoints} = applyLinearDriftCorrection(a,a,trail,marks);
+  assert.deepEqual(correctedTrail.slice(0,3),trail.slice(0,3));
+  assert.equal(correctedWaypoints.find(w => w.verifiedNodeId === 'b').x,b.x);
+  assert.deepEqual(correctedTrail.at(-1),{x:0,y:0});
+});
+
+test('a visitor starting at a corridor pin can walk, realign and reverse without jumping back to the start', () => {
+  const t = new PositionTracker({ nodes: [a,b], edges: [edge('a','b')], pixelsPerMeter: 1, stepLengthMeters: 0.5 });
+  t.reanchor(1.2, 0, 'pin', ['a','b']);
+  t.align(90, true);
+  for (const [i,z] of [0,1.5,1,0,-0.8,0].entries()) {
+    t.handleDeviceMotion({ ...motion(i*40,z), acceleration: {x:0,y:0,z:0} });
+  }
+  assert.equal(t.stepCount,1);
+  close(t.snappedPosition.x,1.7);
+  t.align(270,true);
+  for (const [i,z] of [0,1.5,1,0,-0.8,0].entries()) t.handleDeviceMotion(motion(500+i*40,z));
+  assert.equal(t.stepCount,2);
+  close(t.snappedPosition.x,1.2);
+});
+
+test('walk-to-draw also detects motion when linear acceleration is stuck at zero', () => {
+  const t = new PositionTracker({ pixelsPerMeter: 1, stepLengthMeters: 0.5 });
+  t.reset(0,0,90);
+  t.handleDeviceOrientation({alpha:212,timeStamp:0});
+  for (const [i,z] of [0,1.5,1,0,-0.8,0].entries()) {
+    t.handleDeviceMotion({ ...motion(i*40,z), acceleration: {x:0,y:0,z:0} });
+  }
+  assert.equal(t.stepCount,1);
+  close(t.rawPosition.x,0.5);
+});
+
 function replayLoop(tracker) {
   tracker.reset(a.x, a.y, 90, a.id);
   const trail = [{ x: a.x, y: a.y }];

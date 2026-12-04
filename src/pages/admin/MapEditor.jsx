@@ -698,6 +698,11 @@ function FloorEditor() {
         continue;
       }
 
+      const landmark = wp.verifiedNodeId && nodes.find(n => n.id === wp.verifiedNodeId);
+      if (landmark) {
+        nodeSequence.push(landmark);
+        continue;
+      }
       const newNode = {
         id: crypto.randomUUID(),
         floor_id: floorId,

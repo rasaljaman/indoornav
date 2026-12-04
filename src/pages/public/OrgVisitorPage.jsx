@@ -72,7 +72,7 @@ function VenueView({ slug }) {
     };
   }, [slug]);
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
-  const anchorAt = useCallback((n) => {
+  const anchorAt = useCallback((n, place) => {
     setAnchor({...n});
     setTracking(false);
     setAlignment(null);
@@ -81,7 +81,7 @@ function VenueView({ slug }) {
     setSelected(null);
     setQuery('');
     setNotice('');
-    setFrom({ nodeId: n.id, layer: n.floor_id, name: n.label || 'Scanned location' });
+    setFrom(place || { nodeId: n.id, layer: n.floor_id, name: n.label || 'Scanned location' });
   }, []);
   useEffect(() => {
     if (!data || !loc) return;
@@ -111,7 +111,7 @@ function VenueView({ slug }) {
     });
     tracker.current = t;
     const unsub = t.onUpdate((p) => setLive({ ...p, floor_id: anchor.floor_id }));
-    t.reanchor(anchor.x, anchor.y, anchor.id);
+    t.reanchor(anchor.x, anchor.y, anchor.id, anchor.edgeNodes);
     setTracking(false);
     return () => {
       t.stop();
@@ -194,10 +194,15 @@ function VenueView({ slug }) {
   }
   function setEndpoint(start) {
     if (start) {
-      setFrom(selected);
-      setAnchor(null);
-      setLive(null);
-      setTracking(false);
+      const indoorStart = floors.some(f => f.id === selected.layer) && endpoint(selected);
+      if (indoorStart) {
+        anchorAt(indoorStart, selected);
+      } else {
+        setFrom(selected);
+        setAnchor(null);
+        setLive(null);
+        setTracking(false);
+      }
     } else {
       setTo(selected);
       if (from) setLayer(from.layer);
@@ -210,19 +215,50 @@ function VenueView({ slug }) {
   const end = endpoint(to);
   const endFloor = floors.find(f=>f.id===end?.floor_id);
   const anchorFloor = floors.find(f => f.id === anchor?.floor_id);
-  const anchorDirections = useMemo(() => {
+  const directionPoint = !tracking && live?.floor_id === anchor?.floor_id ? live : null;
+  const walkingDirections = useMemo(() => {
     if (!anchor || !data) return [];
-    const directions = [];
-    for (const e of data.edges) {
-      const id = e.from_node === anchor.id ? e.to_node : e.to_node === anchor.id ? e.from_node : null;
-      if (!id) continue;
-      const n = data.nodes.find(n => n.id === id && n.floor_id === anchor.floor_id);
-      if (!n || (n.x === anchor.x && n.y === anchor.y)) continue;
-      const angle = Math.round(mapBearing(anchor,n)) % 360;
-      directions.push({angle,label:n.label || (['Up','Upper right','Right','Lower right','Down','Lower left','Left','Upper left'][Math.round(angle/45)%8] + ' · ' + angle + '°')});
+    const point = directionPoint || anchor;
+    const nodeId = directionPoint ? directionPoint.nodeId : anchor.id;
+    const exits = new Set(point.edgeNodes || []);
+    if (!exits.size) {
+      for (const edge of data.edges) {
+        if (edge.from_node === nodeId) exits.add(edge.to_node);
+        if (edge.to_node === nodeId) exits.add(edge.from_node);
+      }
     }
-    return directions;
-  },[anchor,data]);
+    return data.nodes.filter(n => exits.has(n.id) && n.floor_id === anchor.floor_id &&
+      (n.x !== point.x || n.y !== point.y)).map(n => {
+      const angle = Math.round(mapBearing(point, n)) % 360;
+      const direction = ['Up','Upper right','Right','Lower right','Down','Lower left','Left','Upper left'][Math.round(angle / 45) % 8];
+      return { id: n.id, angle, label: n.label ? n.label + ' · ' + direction : direction + ' · ' + angle + '°' };
+    });
+  }, [anchor, data, directionPoint]);
+
+  async function startWalking(heading) {
+    const t = tracker.current;
+    if (!t || heading == null) return;
+    const permission = await PositionTracker.requestPermission({ requireOrientation: false });
+    if (t !== tracker.current) return;
+    if (!permission.granted) {
+      setNotice('Motion access is unavailable. Allow motion sensors for this site, then try again.');
+      return;
+    }
+    t.stop();
+    t.align(heading, true);
+    t.notifyUpdate();
+    t.start();
+    setLayer(anchor.floor_id);
+    setTracking(true);
+    setNotice('');
+  }
+
+  function chooseDirectionAgain() {
+    tracker.current?.stop();
+    setTracking(false);
+    setAlignment(null);
+  }
+
   const arrival =
     anchor &&
     live &&
@@ -381,6 +417,8 @@ function VenueView({ slug }) {
               blueprintUrl={floor.blueprint_url}
               path={segment?.nodeIds || EMPTY}
               liveLocation={live?.floor_id === layer ? live : null}
+              walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
+              pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : null}
               currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
               target={
                 selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
@@ -410,6 +448,42 @@ function VenueView({ slug }) {
         </div>
         <div className="venue-sheet">
           {notice && <p role="status">{notice}</p>}
+          {anchor && (
+            <section className="visitor-tracking">
+              <h2>{tracking ? 'Walking position' : 'Start live walking'} · {layerName(anchor.floor_id)}</h2>
+              {!tracking ? (
+                !(anchorFloor?.real_width_m > 0 && anchorFloor?.map_width > 0) ?
+                  <p>The floor needs a measured scale before it can show walking distance.</p> :
+                !walkingDirections.length ?
+                  <p>This point has no connected walking path. Choose a point on a mapped corridor or scan another QR.</p> :
+                <>
+                  <p>Stand at the blue marker. Point the top of your phone along the corridor, then tap the direction you face to start.</p>
+                  <div className="walk-directions">{walkingDirections.map(d =>
+                    <button type="button" key={d.id} onClick={() => startWalking(d.angle)}>{d.label}</button>
+                  )}</div>
+                  <details><summary>Step length and other directions</summary>
+                    <WalkCalibration angle={alignment} onAngle={setAlignment} stride={stride} onStride={setStride} directions={walkingDirections} />
+                    <button className="atlas-primary" disabled={alignment == null} onClick={() => startWalking(alignment)}>Start walking</button>
+                  </details>
+                </>
+              ) : <>
+                <p role="status">{trackingMessages[live?.status]} · {live?.stepCount || 0} steps</p>
+                {live?.fixedHeading && live?.status === 'ready' && <p>Using your selected direction. Set a new direction when you turn.</p>}
+                <div className="atlas-row">
+                  <button onClick={chooseDirectionAgain}>{live?.status === 'paused' ? 'Resume at this spot' : 'Set walking direction'}</button>
+                  <button onClick={() => setScanner(true)}>Scan to re-anchor</button>
+                </div>
+              </>}
+              <details>
+                <summary>Simulate movement</summary>
+                <div className="atlas-row">
+                  <button onClick={() => tracker.current?.simulateTurn(-45)}>Turn left</button>
+                  <button onClick={() => tracker.current?.simulateStep()}>Step forward</button>
+                  <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
+                </div>
+              </details>
+            </section>
+          )}
           {selected && (
             <section className="atlas-route">
               <h2><MapPin size={20} />{selected.name}</h2>
@@ -515,36 +589,7 @@ function VenueView({ slug }) {
               }) : <p>No buildings have been added here yet.</p>}
             </section>
           )}
-          {anchor && (
-            <section className="visitor-tracking">
-              <h2>Walking position · {layerName(anchor.floor_id)}</h2>
-              {!tracking ? <>
-                <WalkCalibration angle={alignment} onAngle={setAlignment} stride={stride} onStride={setStride} directions={anchorDirections} />
-                <button className="atlas-primary" disabled={alignment === null || !anchorFloor?.real_width_m || !anchorFloor?.map_width || !anchorDirections.length}
-                  onClick={async () => {
-                    const t = tracker.current;
-                    const permission = await PositionTracker.requestPermission();
-                    if (!t || t !== tracker.current) return;
-                    if (!permission.granted) { setNotice('Motion sensors are unavailable. Check Chrome motion access and use HTTPS, or scan a QR at each stop.'); return; }
-                    t.reset(anchor.x,anchor.y,alignment,anchor.id);
-                    t.start();
-                    setTracking(true);
-                    setNotice('');
-                  }}>Align and start walking</button>
-                {(!anchorFloor?.real_width_m || !anchorFloor?.map_width || !anchorDirections.length) && <p>This QR fixes your location. Walking updates need a measured floor and a connected corridor.</p>}
-              </> : <p role="status">{trackingMessages[live?.status]} · {live?.stepCount || 0} steps
-                <button onClick={() => setScanner(true)}>Scan to re-anchor</button>
-              </p>}
-              <details>
-                <summary>Simulate movement</summary>
-                <div className="atlas-row">
-                  <button onClick={() => tracker.current?.simulateTurn(-45)}>Turn left</button>
-                  <button onClick={() => tracker.current?.simulateStep()}>Step forward</button>
-                  <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
-                </div>
-              </details>
-            </section>
-          )}
+
         </div>
       </div>
     </main>

@@ -43,6 +43,7 @@ export default function WalkCapturePanel({
   const [sensorStatus, setSensorStatus] = useState('waiting');
   const [trailPoints, setTrailPoints] = useState([]);
   const [waypoints, setWaypoints] = useState([]);
+  const [landmarkId, setLandmarkId] = useState('');
   const [stepLengthMeters, setStepLengthMeters] = useWalkingStepLength();
 
   // Review & Drift Correction State
@@ -171,6 +172,20 @@ export default function WalkCapturePanel({
   };
 
   // 4. Finish Walking Handler
+  function confirmLandmark() {
+    const node = existingNodes.find(n => n.id === landmarkId);
+    const index = trailPoints.length - 1;
+    if (!node || index < 1 || index !== lastRecordedStep.current) return;
+    const { correctedTrail, correctedWaypoints } = applyLinearDriftCorrection(startAnchor, node, trailPoints, waypoints);
+    const point = { x: node.x, y: node.y };
+    const mark = { ...point, id: 'landmark-' + index, type: node.type, verifiedNodeId: node.id, trailIndex: index };
+    trackerRef.current.reanchor(node.x, node.y);
+    setCurrentPos(point);
+    setTrailPoints(correctedTrail);
+    setWaypoints([...correctedWaypoints.filter(w => w.trailIndex !== index), mark]);
+    setLandmarkId('');
+  }
+
   const handleFinishWalking = () => {
     if (trackerRef.current) {
       trackerRef.current.stop();
@@ -378,11 +393,25 @@ export default function WalkCapturePanel({
           {/* Large Thumb-Reachable Drop Waypoint Button */}
           <button
             onClick={handleDropWaypoint}
+            disabled={waypoints.some(w => w.verifiedNodeId && w.trailIndex === trailPoints.length - 1)}
             className="w-full py-4 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white font-bold text-base transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer"
           >
             <MapPin size={20} />
             <span>Drop Waypoint ({NODE_TYPES.find((t) => t.id === selectedNodeType)?.label})</span>
           </button>
+
+          {existingNodes.length > 0 && <details>
+            <summary>Check in at a mapped point</summary>
+            <label>Stop at the point, then confirm your location.
+              <select className="input-field" value={landmarkId} onChange={e => setLandmarkId(e.target.value)}>
+                <option value="">Choose the door or junction</option>
+                {existingNodes.map(n => <option key={n.id} value={n.id}>
+                  {n.label || n.type} ({Math.round(n.x)}, {Math.round(n.y)})
+                </option>)}
+              </select>
+            </label>
+            <button type="button" className="atlas-primary" onClick={confirmLandmark} disabled={!landmarkId || !stepCount}>I'm at this point</button>
+          </details>}
 
           {/* Desktop Testing Simulator Controls & Finish Button */}
           <div className="flex items-center gap-2 pt-1">
