@@ -79,7 +79,7 @@ export default function ElementPropertiesPanel({
     const selectedDoors = (doors || []).filter((d) => selectedIds.includes(d.id));
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         {/* Header */}
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -240,7 +240,7 @@ export default function ElementPropertiesPanel({
     const currentCategory = room.category || 'other';
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Tag size={16} className="text-blue-700" />
@@ -384,7 +384,7 @@ export default function ElementPropertiesPanel({
     const hasQr = qrPoints.some((q) => q.node_id === node.id);
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Compass size={16} className="text-orange-700" />
@@ -645,7 +645,7 @@ export default function ElementPropertiesPanel({
     const meterDist = pixelsPerMeter > 0 ? (pixelDist / pixelsPerMeter).toFixed(2) : '0';
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Link2 size={16} className="text-blue-700" />
@@ -705,7 +705,7 @@ export default function ElementPropertiesPanel({
     const attachedDoors = (doors || []).filter((d) => d.wall_id === wall.id);
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <BrickWall size={16} className="text-amber-700" />
@@ -775,7 +775,7 @@ export default function ElementPropertiesPanel({
     const posPercent = Math.round((door.position_along_wall || 0.5) * 100);
 
     return (
-      <div style={panelContainerStyle}>
+      <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <DoorOpen size={16} className="text-emerald-700" />

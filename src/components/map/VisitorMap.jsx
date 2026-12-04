@@ -1,3 +1,4 @@
+import { useCanvasTouch } from './useCanvasTouch';
 import { LocateFixed, Plus, Minus } from 'lucide-react';
 import { CATEGORY_COLORS } from '../../lib/theme';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
@@ -252,6 +253,11 @@ export default function VisitorMap({
       fitToContent();
     }
   }, [displayPos, currentLocationNodeId, nodes, dimensions, scale, fitToContent, walking]);
+
+  useCanvasTouch(stageRef, 0.2, 20, (zoom, pan) => {
+    setScale(zoom);
+    setPosition(pan);
+  }, () => { followWalk.current = false; });
 
   // Handle Zoom
   const handleWheel = useCallback((e) => {

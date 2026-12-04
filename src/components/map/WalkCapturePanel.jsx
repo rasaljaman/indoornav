@@ -33,6 +33,7 @@ export default function WalkCapturePanel({
 }) {
   // Capture Phase: 'setup' | 'walking' | 'review'
   const [phase, setPhase] = useState('setup');
+  const [minimized, setMinimized] = useState(false);
 
   // Selected node type for newly dropped waypoints
   const [selectedNodeType, setSelectedNodeType] = useState('junction');
@@ -248,7 +249,7 @@ export default function WalkCapturePanel({
 
   return (
     <div
-      id="walk-capture-panel"
+      id="walk-capture-panel" data-minimized={minimized}
       className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-h-[72dvh] overflow-y-auto w-[95vw] max-w-lg bg-white border border-blue-500/30 rounded-3xl p-4 shadow-lg text-text-primary select-none animate-fadeIn"
     >
       {/* Top Telemetry Header */}
@@ -276,6 +277,8 @@ export default function WalkCapturePanel({
           </div>
         </div>
 
+        <button type="button" className="walk-sheet-toggle" aria-expanded={!minimized}
+          onClick={() => setMinimized(value => !value)}>{minimized ? 'Show' : 'Minimize'}</button>
         <button
           onClick={onCancel}
           className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-slate-100 transition-colors cursor-pointer"

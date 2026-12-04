@@ -1,3 +1,4 @@
+import { useCanvasTouch } from './useCanvasTouch';
 import { CATEGORY_LABELS, CATEGORY_COLORS } from '../../lib/theme';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Stage, Layer, Image as KonvaImage, Line, Circle, Group, Text, Shape, Arc, Rect } from 'react-konva';
@@ -112,14 +113,8 @@ function renderDoorSymbol(door, wall, scale, isSelected, onSelect) {
   return (
     <Group
       key={door.id}
-      onClick={(e) => {
-        e.cancelBubble = true;
-        onSelect({
-          type: 'door',
-          id: door.id,
-          isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
-        });
-      }}
+      onClick={onSelect}
+      onTap={onSelect}
     >
       {/* Hit / click area across the opening */}
       <Line
@@ -208,22 +203,13 @@ export default function CanvasManager({
   });
 
   useEffect(() => {
-    function handleResize() {
-      if (containerRef.current) {
-        setDimensions({
-          width: containerRef.current.offsetWidth || window.innerWidth,
-          height: containerRef.current.offsetHeight || window.innerHeight,
-        });
-      } else {
-        setDimensions({
-          width: window.innerWidth,
-          height: window.innerHeight,
-        });
-      }
-    }
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const element = containerRef.current;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setDimensions({ width, height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
 
   const [image, setImage] = useState(null);
@@ -236,9 +222,7 @@ export default function CanvasManager({
   const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [isMiddleMouseDown, setIsMiddleMouseDown] = useState(false);
 
-  // Touch tracking
-  const lastCenter = useRef(null);
-  const lastDist = useRef(0);
+
 
   // Drawing State
   const [currentRoomPts, setCurrentRoomPts] = useState([]);
@@ -433,7 +417,7 @@ export default function CanvasManager({
 
     const clampedScale = Math.min(Math.max(newScale, 0.1), 10);
     const oldScale = stage.scaleX();
-    const pointer = pointerPos || stage.getPointerPosition() || {
+    const pointer = pointerPos || {
       x: dimensions.width / 2,
       y: dimensions.height / 2,
     };
@@ -464,54 +448,14 @@ export default function CanvasManager({
     zoomAtPointer(newScale, stage.getPointerPosition());
   }, [zoomAtPointer]);
 
-  // Touch handlers
-  const handleTouchMove = (e) => {
-    const touch1 = e.evt.touches[0];
-    const touch2 = e.evt.touches[1];
-
-    if (touch1 && touch2) {
-      e.evt.preventDefault();
-      const dist = Math.hypot(
-        touch1.clientX - touch2.clientX,
-        touch1.clientY - touch2.clientY
-      );
-      const center = {
-        x: (touch1.clientX + touch2.clientX) / 2,
-        y: (touch1.clientY + touch2.clientY) / 2,
-      };
-
-      if (!lastDist.current) {
-        lastDist.current = dist;
-        lastCenter.current = center;
-        return;
-      }
-
-      const pointTo = {
-        x: (center.x - position.x) / scale,
-        y: (center.y - position.y) / scale,
-      };
-
-      const scaleChange = dist / lastDist.current;
-      const newScale = Math.min(Math.max(scale * scaleChange, 0.1), 10);
-
-      const dx = center.x - (lastCenter.current?.x || center.x);
-      const dy = center.y - (lastCenter.current?.y || center.y);
-
-      setScale(newScale);
-      setPosition({
-        x: center.x - pointTo.x * newScale + dx,
-        y: center.y - pointTo.y * newScale + dy,
-      });
-
-      lastDist.current = dist;
-      lastCenter.current = center;
-    }
-  };
-
-  const handleTouchEnd = () => {
-    lastDist.current = 0;
-    lastCenter.current = null;
-  };
+  const navigatingTouch = useCanvasTouch(stageRef, 0.1, 10, (zoom, pan) => {
+    setScale(zoom);
+    setPosition(pan);
+  }, () => {
+    setActiveGuides([]);
+    setReshapingRoom(null);
+    onRoomLiveUpdate?.(null);
+  });
 
   // Fit to screen / Reset View
   const handleFitToScreen = useCallback(() => {
@@ -956,6 +900,7 @@ export default function CanvasManager({
 
   // Select handlers
   const handleWallClick = (e, wallId) => {
+    if (e.type === 'tap' && !['select', 'door'].includes(currentTool)) return;
     if (currentTool === 'door') {
       const wall = walls.find((w) => w.id === wallId);
       if (wall) {
@@ -1003,6 +948,7 @@ export default function CanvasManager({
   };
 
   const handleWallDragEnd = (e, wallId) => {
+    if (navigatingTouch.current) return;
     const dx = e.target.x();
     const dy = e.target.y();
     e.target.position({ x: 0, y: 0 });
@@ -1034,6 +980,7 @@ export default function CanvasManager({
   };
 
   const handleWallEndpointDragEnd = (e, wallId, endpoint) => {
+    if (navigatingTouch.current) return;
     e.cancelBubble = true;
     const rawX = e.target.x();
     const rawY = e.target.y();
@@ -1051,6 +998,7 @@ export default function CanvasManager({
   };
 
   const handleDoorClick = (e, doorId) => {
+    if (e.type === 'tap' && !['select', 'door', 'walk'].includes(currentTool)) return;
     e.cancelBubble = true;
     if (currentTool === 'walk') {
       const door = doors.find((d) => d.id === doorId);
@@ -1081,6 +1029,7 @@ export default function CanvasManager({
   };
 
   const handleRoomClick = (e, roomId) => {
+    if (e.type === 'tap' && currentTool !== 'select') return;
     e.cancelBubble = true;
     if (currentTool === 'select' || (currentTool === 'room' && currentRoomPts.length === 0)) {
       onSelect({
@@ -1095,6 +1044,7 @@ export default function CanvasManager({
   };
 
   const handleNodeClick = (e, node) => {
+    if (e.type === 'tap' && !['select', 'node', 'edge', 'qr', 'walk'].includes(currentTool)) return;
     e.cancelBubble = true;
     if (currentTool === 'walk') {
       if (onWalkAnchorSelect) {
@@ -1149,6 +1099,7 @@ export default function CanvasManager({
   };
 
   const handleEdgeClick = (e, edgeId) => {
+    if (e.type === 'tap' && !['select', 'edge'].includes(currentTool)) return;
     e.cancelBubble = true;
     if (currentTool === 'select' || currentTool === 'edge') {
       onSelect({
@@ -1199,10 +1150,11 @@ export default function CanvasManager({
 
     // Dynamic live updating of node coordinates
     const updated = nodes.map((n) => (n.id === nodeId ? { ...n, x: targetX, y: targetY } : n));
-    onNodesChange(updated);
+    if (!e.evt?.type?.startsWith('touch')) onNodesChange(updated);
   };
 
   const handleNodeDragEnd = (e, nodeId) => {
+    if (navigatingTouch.current) return;
     setActiveGuides([]);
     const rawX = e.target.x();
     const rawY = e.target.y();
@@ -1271,6 +1223,7 @@ export default function CanvasManager({
   };
 
   const handleRoomDragEnd = (e, roomId) => {
+    if (navigatingTouch.current) return;
     setActiveGuides([]);
     const groupDx = e.target.x();
     const groupDy = e.target.y();
@@ -1313,6 +1266,7 @@ export default function CanvasManager({
   };
 
   const handleRoomVertexDragEnd = (e, roomId, vertexIdx) => {
+    if (navigatingTouch.current) return;
     e.cancelBubble = true;
     const room = rooms.find((r) => r.id === roomId);
     if (!room || !room.shape_data) return;
@@ -1414,8 +1368,6 @@ export default function CanvasManager({
         backgroundColor: THEME.background,
         cursor: getCursor(),
       }}
-      onMouseDown={handleMouseDown}
-      onMouseUp={handleMouseUp}
     >
       {/* IN-PROGRESS ROOM DRAWING BANNER */}
       {currentRoomPts.length > 0 && (
@@ -1519,8 +1471,6 @@ export default function CanvasManager({
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
         onMouseMove={handleMouseMove}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
         draggable={isStageDraggable}
         onDragEnd={handleStageDragEnd}
         x={position.x}
@@ -1560,6 +1510,7 @@ export default function CanvasManager({
                 <Group key={room.id}>
                   {/* Draggable Room Body */}
                   <Group
+                    touchEditable={isSelected}
                     draggable={currentTool === 'select'}
                     onClick={(e) => handleRoomClick(e, room.id)}
                     onTap={(e) => handleRoomClick(e, room.id)}
@@ -1608,6 +1559,7 @@ export default function CanvasManager({
                           fill="#2563EB"
                           stroke="#FFFFFF"
                           strokeWidth={2 / scale}
+                          touchEditable
                           draggable
                           onDragMove={(e) => handleRoomVertexDragMove(e, room.id, vIdx)}
                           onDragEnd={(e) => handleRoomVertexDragEnd(e, room.id, vIdx)}
@@ -1720,6 +1672,7 @@ export default function CanvasManager({
               return (
                 <Group
                   key={wall.id}
+                  touchEditable={isSelected}
                   draggable={currentTool === 'select'}
                   onClick={(e) => handleWallClick(e, wall.id)}
                   onTap={(e) => handleWallClick(e, wall.id)}
@@ -1759,6 +1712,7 @@ export default function CanvasManager({
                         fill="#3B82F6"
                         stroke="#FFFFFF"
                         strokeWidth={2 / scale}
+                        touchEditable
                         draggable
                         onDragMove={(e) => handleWallEndpointDrag(e, wall.id, 1)}
                         onDragEnd={(e) => handleWallEndpointDragEnd(e, wall.id, 1)}
@@ -1770,6 +1724,7 @@ export default function CanvasManager({
                         fill="#3B82F6"
                         stroke="#FFFFFF"
                         strokeWidth={2 / scale}
+                        touchEditable
                         draggable
                         onDragMove={(e) => handleWallEndpointDrag(e, wall.id, 2)}
                         onDragEnd={(e) => handleWallEndpointDragEnd(e, wall.id, 2)}
@@ -1949,6 +1904,7 @@ export default function CanvasManager({
                 key={node.id}
                 x={isNaN(node.x) ? 0 : node.x}
                 y={isNaN(node.y) ? 0 : node.y}
+                touchEditable={isSelected}
                 draggable={currentTool === 'select'}
                 onClick={(e) => handleNodeClick(e, node)}
                 onTap={(e) => handleNodeClick(e, node)}
@@ -2338,7 +2294,7 @@ export default function CanvasManager({
       </Stage>
 
       {/* Floating Bottom Viewport Controls */}
-      <div className="absolute bottom-5 right-5 flex items-center gap-1.5 bg-white border border-border rounded-2xl p-1.5 shadow-md z-20 select-none">
+      <div className="floor-zoom absolute bottom-5 right-5 flex items-center gap-1.5 bg-white border border-border rounded-2xl p-1.5 shadow-md z-20 select-none">
         <button
           onClick={() => zoomAtPointer(scale / 1.2)}
           className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"

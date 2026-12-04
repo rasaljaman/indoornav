@@ -61,6 +61,8 @@ export default function CompoundMap({
 }) {
   const ref = useRef(null);
   const gesture = useRef(null);
+  const contacts = useRef(new Map());
+  const pinch = useRef(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState([0, 0]);
   const [size,setSize]=useState({width:900,height:580});
@@ -87,6 +89,12 @@ export default function CompoundMap({
   }
   function down(event) {
     if (event.button !== 0) return;
+    contacts.current.set(event.pointerId, [event.clientX, event.clientY]);
+    ref.current.setPointerCapture(event.pointerId);
+    if (contacts.current.size > 1) {
+      beginPinch();
+      return;
+    }
     const vertex = event.target.dataset.vertex;
     gesture.current = {
       client: [event.clientX, event.clientY],
@@ -96,9 +104,32 @@ export default function CompoundMap({
       id: event.target.closest('[data-feature]')?.dataset.feature,
       moved: false,
     };
-    ref.current.setPointerCapture(event.pointerId);
+  }
+  function pair() {
+    const [a,b] = contacts.current.values();
+    return { clientX:(a[0]+b[0])/2, clientY:(a[1]+b[1])/2,
+      distance:Math.hypot(a[0]-b[0],a[1]-b[1]) };
+  }
+  function beginPinch() {
+    const centre = pair();
+    pinch.current = {world:position(centre), distance:Math.max(1,centre.distance), zoom,
+      unit:1/ref.current.getScreenCTM().a};
+    gesture.current = null;
   }
   function move(event) {
+    if (!contacts.current.has(event.pointerId)) return;
+    contacts.current.set(event.pointerId,[event.clientX,event.clientY]);
+    if (pinch.current && contacts.current.size >= 2) {
+      const base = pinch.current, centre = pair(), rect = ref.current.getBoundingClientRect();
+      const next = Math.max(1,Math.min(12,base.zoom * centre.distance/base.distance));
+      const units = base.unit*base.zoom/next;
+      setZoom(next);
+      setPan([
+        Math.max(-w/2,Math.min(w/2,base.world[0]-w/2-(centre.clientX-rect.left-rect.width/2)*units)),
+        Math.max(-h/2,Math.min(h/2,base.world[1]-h/2-(centre.clientY-rect.top-rect.height/2)*units)),
+      ]);
+      return;
+    }
     const g = gesture.current;
     if (!g) return;
     const dx = event.clientX - g.client[0],
@@ -113,9 +144,19 @@ export default function CompoundMap({
     }
   }
   function up(event) {
+    if (!contacts.current.delete(event.pointerId)) return;
+    if (pinch.current) {
+      if (contacts.current.size >= 2) beginPinch();
+      else {
+        pinch.current = null;
+        const [client] = contacts.current.values();
+        gesture.current = client ? {client,pan,vertex:null,moved:true} : null;
+      }
+      return;
+    }
     const g = gesture.current;
     gesture.current = null;
-    if (!g) return;
+    if (!g || event.type === 'pointercancel' || event.type === 'lostpointercapture') return;
     const p = position(event);
     if (g.vertex !== null && onVertex) return onVertex(g.vertex, p, unit * 12);
     if (g.moved) return;
@@ -140,9 +181,8 @@ export default function CompoundMap({
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
-        onPointerCancel={() => {
-          gesture.current = null;
-        }}
+        onPointerCancel={up}
+        onLostPointerCapture={up}
       >
         <defs>
           <pattern id="atlas-grid" width={grid} height={grid} patternUnits="userSpaceOnUse">

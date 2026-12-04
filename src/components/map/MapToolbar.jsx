@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   MousePointer2,
   BrickWall,
@@ -52,62 +52,77 @@ export default function MapToolbar({
   layers,
   onToggleLayer,
 }) {
-  const [expanded, setExpanded] = useState(() => window.innerWidth > 650);
+  const query = '(max-width: 700px), (pointer: coarse) and (max-height: 540px)';
+  const [expanded, setExpanded] = useState(() => !window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const changed = () => setExpanded(!media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  const typeSelector = <>
+    {currentTool === 'room' && (
+      <label>
+        Space type
+        <select value={roomType} onChange={(e) => setRoomType(e.target.value)}>
+          {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    )}
+    {currentTool === 'node' && (
+      <label>
+        Waypoint type
+        <select value={nodeType} onChange={(e) => setNodeType(e.target.value)}>
+          {Object.entries({
+            junction: 'Junction',
+            entrance: 'Building entrance',
+            room_door: 'Room door',
+            stairs: 'Staircase',
+            lift: 'Lift',
+            ramp: 'Ramp',
+          }).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    )}
+  </>;
   return (
     <aside className="floor-tools">
       <button
         className="floor-tools-heading"
         aria-expanded={expanded}
+        aria-controls="floor-tool-menu"
         onClick={() => setExpanded((v) => !v)}
       >
-        <PanelLeft size={16} /> Floor tools
+        <PanelLeft size={16} /><span>Floor tools</span><small>{tools.find(([id]) => id === currentTool)?.[1]}</small>
       </button>
+      {expanded && <button className="floor-menu-dismiss" aria-label="Close floor tools" onClick={() => setExpanded(false)} />}
       {expanded && (
-        <>
+        <div className="floor-tool-menu" id="floor-tool-menu">
           <div className="floor-tool-grid">
             {tools.map(([id, label, Icon, key]) => (
               <button
                 key={id}
                 title={label + ' (' + key + ')'}
                 aria-pressed={currentTool === id}
-                onClick={() => setTool(id)}
+                onClick={() => {
+                  setTool(id);
+                  if (window.matchMedia(query).matches) setExpanded(false);
+                }}
               >
                 <Icon size={16} />
                 {label}
               </button>
             ))}
           </div>
-          {currentTool === 'room' && (
-            <label>
-              Space type
-              <select value={roomType} onChange={(e) => setRoomType(e.target.value)}>
-                {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {currentTool === 'node' && (
-            <label>
-              Waypoint type
-              <select value={nodeType} onChange={(e) => setNodeType(e.target.value)}>
-                {Object.entries({
-                  junction: 'Junction',
-                  entrance: 'Building entrance',
-                  room_door: 'Room door',
-                  stairs: 'Staircase',
-                  lift: 'Lift',
-                  ramp: 'Ramp',
-                }).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {typeSelector}
           <div className="floor-tool-grid">
             <button title="Undo" disabled={!canUndo} onClick={onUndo}>
               <Undo2 size={15} /> Undo
@@ -145,8 +160,9 @@ export default function MapToolbar({
               </label>
             ))}
           </details>
-        </>
+        </div>
       )}
+      {!expanded && (currentTool === 'room' || currentTool === 'node') && <div className="floor-active-type">{typeSelector}</div>}
       <button
         className="floor-save"
         id="save-map-button"

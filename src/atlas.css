@@ -410,6 +410,10 @@
 .floor-tools .floor-save {
   justify-content: center;
 }
+.floor-tool-menu { display: grid; gap: 8px; }
+.floor-tools-heading small, .floor-active-type, .floor-mobile-name, .floor-header .floor-options-toggle,
+.walk-sheet-toggle, .floor-studio button.floor-menu-dismiss { display: none; }
+.floor-drawing .konvajs-content, .visitor-floor-canvas .konvajs-content { touch-action: none; }
 .floor-header {
   background: #fff;
   border-bottom: 1px solid var(--color-border);
@@ -622,3 +626,87 @@
 .visitor-tracking { margin: 0 0 16px; display: grid; gap: 8px; }
 .visitor-tracking > .walk-directions button { min-height: 44px; padding: 8px 14px; background: #e8f1ff; border-color: #bdd4fa; color: #154b9f; font-weight: 600; }
 .visitor-tracking > button { margin-top: 10px; }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 540px) {
+  .floor-studio {
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+  }
+  .floor-header {
+    position: relative;
+    grid-area: 1 / 1;
+    height: auto;
+    min-height: 48px;
+    flex-wrap: nowrap;
+    padding: 2px max(8px, env(safe-area-inset-right)) 2px max(8px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .floor-header > button, .floor-header .floor-options-toggle {
+    min-height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px;
+  }
+  .floor-back-prefix { display: none; }
+  .floor-header > button:first-child { text-transform: capitalize; }
+  .floor-mobile-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .floor-header #floor-options { display: none; }
+  .floor-header #floor-options[data-open="true"] {
+    position: absolute; top: 100%; left: 6px; right: 6px; display: flex; flex-wrap: wrap;
+    padding: 8px; gap: 6px; background: white; border: 1px solid #d5e1ef; border-radius: 12px; box-shadow: var(--panel-shadow);
+  }
+  #floor-options button { min-height: 44px; }
+  #floor-options > .relative { position: static; }
+  #floor-options .absolute { left: 0; right: 0; width: auto; max-height: 48dvh; overflow-y: auto; }
+  .floor-header:has(#floor-options[data-open="true"]) { z-index: 65; }
+  .floor-tools:has(.floor-tool-menu) { z-index: 60; }
+  .floor-studio button.floor-menu-dismiss {
+    display: block; position: fixed; inset: 0; z-index: -1; pointer-events: auto;
+    background: transparent; border: 0; padding: 0; border-radius: 0;
+  }
+  .floor-tools {
+    position: relative; grid-area: 2 / 1; inset: auto; width: auto; max-height: none; overflow: visible;
+    display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0 8px;
+    border: 0; border-bottom: 1px solid #d5e1ef; box-shadow: none; border-radius: 0;
+    padding: 3px max(8px, env(safe-area-inset-right)) 3px max(8px, env(safe-area-inset-left)); font-size: 13px;
+  }
+  .floor-tools .floor-tools-heading { grid-area: 1 / 1; min-width: 0; }
+  .floor-tools-heading small { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: #486079; }
+  .floor-tools .floor-save { grid-area: 1 / 2; padding-inline: 12px; }
+  .floor-tools button, .floor-tools select, .floor-tools summary, .drawing-actions button, .floor-zoom button { min-height: 44px; }
+  .floor-tool-menu {
+    position: absolute; top: 100%; left: 6px; right: 6px; overflow-y: auto; overscroll-behavior: contain;
+    max-height: calc(100dvh - 114px - env(safe-area-inset-bottom)); padding: 10px; background: white;
+    border: 1px solid #d5e1ef; border-radius: 12px; box-shadow: var(--panel-shadow);
+  }
+  .floor-tool-menu .floor-tool-grid:first-child { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .floor-tool-grid { gap: 5px; }
+  .floor-tool-grid button { overflow-wrap: anywhere; line-height: 1.15; padding: 6px; }
+  .floor-tool-grid svg { flex-shrink: 0; }
+  .floor-tools summary { display: list-item; align-content: center; }
+  .floor-active-type:not(:empty) { display: block; grid-column: 1 / -1; }
+  .floor-active-type label { display: flex; align-items: center; gap: 8px; margin: 2px 0 0; }
+  .floor-active-type select { flex: 1; width: auto; min-width: 0; font-size: 16px; }
+  .floor-drawing { grid-area: 3 / 1; min-height: 0; min-width: 0; }
+  .floor-zoom { bottom: max(6px, env(safe-area-inset-bottom)); right: max(6px, env(safe-area-inset-right)); padding: 2px; gap: 1px; }
+  .floor-zoom button { min-width: 44px; justify-content: center; }
+  .floor-zoom span { min-width: 0; padding-inline: 3px; }
+  .drawing-actions { top: auto; bottom: calc(60px + env(safe-area-inset-bottom)); max-height: 50%; overflow-y: auto; }
+  .floor-studio .floor-inspector {
+    grid-area: 3 / 1 !important; inset: auto 6px max(6px, env(safe-area-inset-bottom)) !important;
+    width: auto !important; max-width: none !important; max-height: 46% !important; padding: 12px !important;
+    overscroll-behavior: contain;
+  }
+  .floor-inspector button, .floor-inspector select, .floor-inspector input:not([type=checkbox]) { min-height: 44px; }
+  .floor-inspector button[title^="Close"] { min-width: 44px; }
+  #walk-capture-panel {
+    position: absolute; grid-area: 3 / 1; max-height: calc(70% - env(safe-area-inset-bottom)); bottom: max(4px, env(safe-area-inset-bottom));
+    width: calc(100% - 12px); padding: 10px; overscroll-behavior: contain;
+  }
+  #walk-capture-panel > div:first-child { position: sticky; top: -10px; z-index: 1; background: white; padding-block: 3px; }
+  #walk-capture-panel button { min-height: 44px; min-width: 44px; }
+  .floor-studio .floor-door-prompt { left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  #walk-capture-panel .walk-sheet-toggle { display: block; margin-left: auto; padding-inline: 8px; }
+  #walk-capture-panel[data-minimized=true] > :not(:first-child) { display: none; }
+  #walk-capture-panel[data-minimized=true] > div:first-child { margin: 0; border: 0; }
+  #walk-capture-panel input, #walk-capture-panel select, .floor-inspector input:not([type=checkbox]), .floor-inspector select { font-size: 16px; }
+}

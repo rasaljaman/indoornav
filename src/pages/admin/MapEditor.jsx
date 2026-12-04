@@ -68,6 +68,7 @@ function FloorEditor() {
   // Floor picker state
   const [allFloors, setAllFloors] = useState([]);
   const [showFloorPicker, setShowFloorPicker] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   // Graph Validation and Floor Connectors State
   const [showValidationDrawer, setShowValidationDrawer] = useState(false);
@@ -778,10 +779,17 @@ function FloorEditor() {
           className="pointer-events-auto flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-xl border border-border text-sm font-medium cursor-pointer"
         >
           <ArrowLeft size={18} />
-          Building floors
+          <span><span className="floor-back-prefix">Building </span>floors</span>
         </button>
 
-        <div className="pointer-events-auto flex items-center gap-3">
+        <strong className="floor-mobile-name">{floorData?.name || 'Map editor'}</strong>
+        <button className="floor-options-toggle pointer-events-auto" aria-expanded={optionsOpen}
+          aria-controls="floor-options" onClick={() => setOptionsOpen(open => !open)}>
+          Options <ChevronDown size={16} />
+        </button>
+        {optionsOpen && <button className="floor-menu-dismiss" aria-label="Close floor options"
+          onClick={() => setOptionsOpen(false)} />}
+        <div id="floor-options" data-open={optionsOpen} className="pointer-events-auto flex items-center gap-3">
           {/* Floor Selector */}
           {allFloors.length > 1 && (
             <div className="relative">
@@ -823,7 +831,7 @@ function FloorEditor() {
             </span>
           ) : (
             <button
-              onClick={() => setCurrentTool('scale')}
+              onClick={() => { setCurrentTool('scale'); setOptionsOpen(false); }}
               className="text-xs bg-amber-500/20 text-amber-800 border border-amber-500/30 px-2.5 py-1 rounded-full hover:bg-amber-500/30 cursor-pointer font-medium"
             >
               <AlertTriangle size={13} className="inline" /> Set Scale
@@ -896,6 +904,7 @@ function FloorEditor() {
                               onClick={() => {
                                 handleSelect({ type: w.elementType || 'room', id: w.elementId });
                                 setShowValidationDrawer(false);
+                                setOptionsOpen(false);
                               }}
                               className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 border border-blue-500/30 cursor-pointer font-medium"
                             >
@@ -918,6 +927,7 @@ function FloorEditor() {
           <button
             id="simulate-route-btn"
             onClick={() => {
+              setOptionsOpen(false);
               setShowRouteModal(!showRouteModal);
               setShowValidationDrawer(false);
               if (!simulatedRoute && allBuildingRooms.length > 0) {
@@ -969,7 +979,7 @@ function FloorEditor() {
       {/* Left Toolbar */}
       <MapToolbar roomType={roomType} setRoomType={setRoomType}
         currentTool={currentTool}
-        setTool={setCurrentTool}
+        setTool={tool => { setOptionsOpen(false); setCurrentTool(tool); }}
         nodeType={nodeType}
         setNodeType={setNodeType}
         onSave={handleSave}
@@ -1107,7 +1117,7 @@ function FloorEditor() {
 
       {/* Floating Prompt: Add Corridor Node at Door */}
       {doorNodeSuggestion && (
-        <div className="absolute bottom-6 right-6 z-40 bg-white border border-blue-500/40 rounded-2xl p-4 shadow-md flex items-center gap-4 animate-fadeIn">
+        <div className="floor-door-prompt absolute bottom-6 right-6 z-40 bg-white border border-blue-500/40 rounded-2xl p-4 shadow-md flex items-center gap-4 animate-fadeIn">
           <div className="flex items-center gap-2.5">
             <DoorOpen size={20} />
             <div>
