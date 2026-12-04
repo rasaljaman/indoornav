@@ -1,9 +1,10 @@
+import WalkReadings from './WalkReadings';
+import { useWalkingScreen } from '../../lib/useWalkingScreen';
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import WalkCalibration from './WalkCalibration';
 import { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { Footprints, MapPin, Check, X, RotateCcw, RotateCw, Square } from 'lucide-react';
 import {
-  trackingMessages,
   PositionTracker,
   captureWaypoints,
   applyLinearDriftCorrection,
@@ -40,7 +41,10 @@ export default function WalkCapturePanel({
   const [stepCount, setStepCount] = useState(0);
   const [currentPos, setCurrentPos] = useState(null);
   const [currentHeading, setCurrentHeading] = useState(0);
-  const [sensorStatus, setSensorStatus] = useState('waiting');
+  const [reading, setReading] = useState(null);
+  const [sensorError, setSensorError] = useState('');
+  const [newHeading, setNewHeading] = useState('');
+  useWalkingScreen(phase === 'walking' && reading?.status !== 'paused');
   const [trailPoints, setTrailPoints] = useState([]);
   const [waypoints, setWaypoints] = useState([]);
   const [landmarkId, setLandmarkId] = useState('');
@@ -55,10 +59,11 @@ export default function WalkCapturePanel({
   const trackerRef = useRef(null);
 
   const lastRecordedStep = useRef(0);
+  const recording = useRef(false);
   const onPosition = useEffectEvent((state) => {
     setCurrentHeading(state.heading);
-    setSensorStatus(state.status);
-    if (phase !== 'walking' || lastRecordedStep.current === state.stepCount) return;
+    setReading(state);
+    if (!recording.current || lastRecordedStep.current === state.stepCount) return;
     lastRecordedStep.current = state.stepCount;
     setStepCount(state.stepCount);
     const point = { x: state.rawX, y: state.rawY };
@@ -72,6 +77,7 @@ export default function WalkCapturePanel({
     return () => {
       tracker.stop();
       unsubscribe();
+      trackerRef.current = null;
     };
   }, []);
   useEffect(() => {
@@ -111,22 +117,18 @@ export default function WalkCapturePanel({
   const handleStartWalking = async () => {
     if (!startAnchor) return;
 
-    // Check iOS permission if required
-    if (PositionTracker.isPermissionNeeded()) {
-      const perm = await PositionTracker.requestPermission();
-      if (!perm.granted) {
-        alert('Motion & orientation sensor permissions are required for live corridor walking capture.');
-        return;
-      }
+    const tracker = trackerRef.current;
+    const permission = await PositionTracker.requestPermission();
+    if (!tracker || tracker !== trackerRef.current) return;
+    if (!permission.granted) {
+      setSensorError('Allow motion access in your browser settings to start walking.');
+      return;
     }
-
-    if (trackerRef.current) {
-      // Re-anchor at start coordinate with initial facing angle
-      trackerRef.current.reset(startAnchor.x, startAnchor.y, facingAngle);
-      trackerRef.current.start();
-    }
-
+    setSensorError('');
+    tracker.reset(startAnchor.x, startAnchor.y, facingAngle);
     lastRecordedStep.current = 0;
+    recording.current = true;
+    tracker.startWalk(facingAngle);
     // Initialize first waypoint at start anchor
     const firstWp = {
       id: `wp-${Date.now()}-start`,
@@ -187,6 +189,7 @@ export default function WalkCapturePanel({
   }
 
   const handleFinishWalking = () => {
+    recording.current = false;
     if (trackerRef.current) {
       trackerRef.current.stop();
     }
@@ -241,7 +244,7 @@ export default function WalkCapturePanel({
 
   if (!active) return null;
 
-  const totalDistanceMeters = Math.round(stepCount * stepLengthMeters * 10) / 10;
+  const totalDistanceMeters = Math.round((reading?.walkedMetres || 0) * 10) / 10;
 
   return (
     <div
@@ -325,6 +328,7 @@ export default function WalkCapturePanel({
               Use Set scale with a measured distance on this floor before recording a walk.
             </p>
           )}
+          {sensorError && <p role="alert">{sensorError}</p>}
           {/* Start Button */}
           <button
             disabled={!startAnchor || !calibrated || facingAngle === null}
@@ -362,7 +366,19 @@ export default function WalkCapturePanel({
             </div>
           </div>
 
-          <p role="status">{trackingMessages[sensorStatus]}</p>
+          <WalkReadings reading={reading} />
+          <details open={reading?.status === 'paused' || undefined}>
+            <summary>Set walking direction or resume</summary>
+            <label>Face the corridor and enter its map direction (0° is up).
+              <input className="input-field" type="number" min="0" max="359" value={newHeading}
+                placeholder={String(Math.round(currentHeading) % 360)} onChange={e => setNewHeading(e.target.value)} />
+            </label>
+            <button type="button" className="atlas-primary"
+              disabled={newHeading !== '' && (Number(newHeading) < 0 || Number(newHeading) >= 360)}
+              onClick={() => trackerRef.current?.startWalk(newHeading === '' ? currentHeading : Number(newHeading))}>
+              Continue from this point
+            </button>
+          </details>
           {/* Quick Inline Node Type Selector */}
           <div>
             <div className="text-[10px] text-text-secondary uppercase font-semibold mb-1.5 flex items-center justify-between">

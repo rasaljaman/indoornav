@@ -73,6 +73,8 @@ const radians = (degrees) => (degrees * Math.PI) / 180;
 const wrap = (degrees) => ((degrees % 360) + 360) % 360;
 const bearing = (a, b) => wrap((Math.atan2(b.x - a.x, a.y - b.y) * 180) / Math.PI);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const validAxes = (v) => v && [v.x, v.y, v.z].every(Number.isFinite);
+const degrees = (radians) => radians * 180 / Math.PI;
 
 export const trackingMessages = {
   waiting: 'Waiting for phone motion and direction readings…',
@@ -110,27 +112,13 @@ export class PositionTracker {
     };
   }
 
-  static isPermissionNeeded() {
-    return (
-      typeof window !== 'undefined' &&
-      [window.DeviceMotionEvent, window.DeviceOrientationEvent].some(
-        (api) => typeof api?.requestPermission === 'function',
-      )
-    );
-  }
-
-  static async requestPermission({ requireOrientation = true } = {}) {
+  static async requestPermission() {
     if (!window.isSecureContext || (!window.DeviceMotionEvent && !window.Accelerometer)) return { granted: false };
-    try {
-      const results = await Promise.all(
-        [window.DeviceMotionEvent, window.DeviceOrientationEvent].map((api) =>
-          typeof api?.requestPermission === 'function' ? api.requestPermission().catch(() => 'denied') : 'granted',
-        ),
-      );
-      return { granted: results[0] === 'granted' && (!requireOrientation || results[1] === 'granted') };
-    } catch {
-      return { granted: false };
-    }
+    const [motion] = await Promise.allSettled(
+      [window.DeviceMotionEvent, window.DeviceOrientationEvent].map(async api =>
+        typeof api?.requestPermission === 'function' ? api.requestPermission() : 'granted'),
+    );
+    return { granted: motion.status === 'fulfilled' && motion.value === 'granted' };
   }
 
   updateGraph(nodes, edges) {
@@ -154,6 +142,8 @@ export class PositionTracker {
 
   reset(x = 0, y = 0, heading = 0, nodeId = null, edgeNodes = null) {
     this.stepCount = 0;
+    this.walkedMetres = 0;
+    this.lastMappedStepMetres = 0;
     this.align(heading);
     this.reanchor(x, y, nodeId, edgeNodes);
   }
@@ -172,6 +162,14 @@ export class PositionTracker {
     this.sampleSource = null;
     this.sensorError = null;
     this.lastDirectReading = -Infinity;
+    this.acceleration = null;
+    this.includesGravity = false;
+    this.gravity = null;
+    this.rotation = null;
+    this.pitch = null;
+    this.roll = null;
+    this.lastGyroTime = null;
+    this.lastGyroSource = null;
     this.distanceWalked = 0;
     this.stepsAtAlignment = this.stepCount;
     this.lastStep = -Infinity;
@@ -218,12 +216,27 @@ export class PositionTracker {
       source: this.sampleSource,
       sensorError: this.sensorError,
       mappedMetres: this.distanceWalked,
+      walkedMetres: this.walkedMetres,
+      stepLengthMetres: this.stepLengthMeters,
+      lastMappedStepMetres: this.lastMappedStepMetres,
+      acceleration: this.acceleration,
+      includesGravity: this.includesGravity,
+      rotation: this.rotation,
+      pitch: this.pitch,
+      roll: this.roll,
       stepsSinceAlignment: this.stepCount - this.stepsAtAlignment,
       fixedHeading: this.allowFixedHeading && !this.hasBearing,
       edgeNodes: this.edge?.map((n) => n.id),
       nodeId: this.node?.id,
     };
     for (const cb of this.listeners) cb(state);
+  }
+
+  startWalk(heading) {
+    this.stop();
+    this.align(heading, true);
+    this.notifyUpdate();
+    this.start();
   }
 
   start() {
@@ -255,6 +268,20 @@ export class PositionTracker {
         this.sensorError = error.name;
       }
     }
+    if (typeof window.Gyroscope === 'function') {
+      try {
+        const gyro = new window.Gyroscope({ frequency: 50 });
+        this.directGyro = gyro;
+        gyro.onreading = () => {
+          if (!this.isTracking || !validAxes(gyro)) return;
+          this.processRotation(gyro.timestamp ?? performance.now(), {
+            x: degrees(gyro.x), y: degrees(gyro.y), z: degrees(gyro.z),
+          }, 'Gyroscope');
+        };
+        gyro.onerror = () => { this.lastGyroSource = null; };
+        gyro.start();
+      } catch { /* Orientation and motion events can still supply turns. */ }
+    }
     this.sensorTimer = window.setInterval(() => {
       if (
         ((!this.hasBearing && !this.allowFixedHeading) ||
@@ -277,6 +304,12 @@ export class PositionTracker {
       this.directSensor.stop();
       this.directSensor = null;
     }
+    if (this.directGyro) {
+      this.directGyro.onreading = null;
+      this.directGyro.onerror = null;
+      this.directGyro.stop();
+      this.directGyro = null;
+    }
     window.removeEventListener('devicemotion', this.handleDeviceMotion);
     window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
     window.removeEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
@@ -289,6 +322,8 @@ export class PositionTracker {
     // Keep one frame per walk: Chrome can deliver absolute and relative streams together.
     const source = event.type || 'deviceorientation';
     if (this.orientationSource && this.orientationSource !== source) return;
+    if (Number.isFinite(event.beta)) this.pitch = event.beta;
+    if (Number.isFinite(event.gamma)) this.roll = event.gamma;
     const angle = Number.isFinite(event.alpha) ? -event.alpha : event.webkitCompassHeading;
     if (!Number.isFinite(angle)) return;
     const reading = wrap(angle);
@@ -307,37 +342,50 @@ export class PositionTracker {
 
   handleDeviceMotion(event) {
     const now = event.timeStamp ?? performance.now();
-    const dt = this.lastMotion === null ? 0 : (now - this.lastMotion) / 1000;
-    this.lastMotion = now;
     const g = event.accelerationIncludingGravity,
       a = event.acceleration;
-    const valid = (v) => v && [v.x, v.y, v.z].every(Number.isFinite);
-    const gLength = valid(g) ? Math.hypot(g.x, g.y, g.z) : 0;
     const rate = event.rotationRate;
-    if (
-      (this.lastOrientation === null || now - this.lastOrientation > 300) &&
-      Number.isFinite(rate?.alpha)
-    ) {
-      // Project the device-axis gyroscope onto vertical when gravity is available.
-      const yaw =
-        gLength && Number.isFinite(rate.beta) && Number.isFinite(rate.gamma)
-          ? (rate.beta * g.x + rate.gamma * g.y + rate.alpha * g.z) / gLength
-          : rate.alpha;
-      this.hasBearing = true;
-      if (dt > 0 && dt < 0.15) {
-        this.heading = wrap(this.heading - yaw * dt);
-        if (Math.abs(wrap(this.heading - this.reportedHeading + 180) - 180) > 0.5) this.notifyUpdate();
-      }
+    if (rate && [rate.beta, rate.gamma, rate.alpha].some(Number.isFinite) &&
+        !(this.lastGyroSource === 'Gyroscope' && now - this.lastGyroTime < 250)) {
+      // DeviceMotion rotationRate reports X/Y/Z as alpha/beta/gamma. The
+      // DeviceOrientation angles use a different convention (Z/X/Y).
+      this.processRotation(now, { x: rate.alpha, y: rate.beta, z: rate.gamma }, 'Device motion', g);
     }
     if (performance.now() - this.lastDirectReading > 500) {
       this.processAcceleration(now, g, a, 'Device motion');
     }
   }
 
+  processRotation(now, rate, source, gravity = this.gravity) {
+    const dt = this.lastGyroSource === source ? (now - this.lastGyroTime) / 1000 : 0;
+    this.lastGyroSource = source;
+    this.lastGyroTime = now;
+    this.rotation = rate;
+    if (this.lastOrientation !== null && now - this.lastOrientation <= 300) return;
+    const norm = validAxes(gravity) ? Math.hypot(gravity.x, gravity.y, gravity.z) : 0;
+    const yaw = norm > 1 && validAxes(rate)
+      ? (rate.x * gravity.x + rate.y * gravity.y + rate.z * gravity.z) / norm : rate.z;
+    if (!Number.isFinite(yaw)) return;
+    this.hasBearing = true;
+    if (dt > 0 && dt < 0.15) {
+      this.heading = wrap(this.heading - yaw * dt);
+      if (Math.abs(wrap(this.heading - this.reportedHeading + 180) - 180) > 0.5) this.notifyUpdate();
+    }
+  }
+
   processAcceleration(now, g, a, source) {
-    const valid = v => v && [v.x,v.y,v.z].every(Number.isFinite);
-    const gLength = valid(g) ? Math.hypot(g.x,g.y,g.z) : 0;
-    if (gLength <= 1 && !valid(a)) return;
+    const gLength = validAxes(g) ? Math.hypot(g.x,g.y,g.z) : 0;
+    if (gLength <= 1 && !validAxes(a)) return;
+    const axes = gLength > 1 ? g : a;
+    this.acceleration = { x: axes.x, y: axes.y, z: axes.z };
+    this.includesGravity = gLength > 1;
+    if (this.includesGravity) {
+      this.gravity = this.acceleration;
+      if (this.lastOrientation === null || now - this.lastOrientation > 300) {
+        this.pitch = degrees(Math.atan2(g.y, Math.hypot(g.x, g.z)));
+        this.roll = degrees(Math.atan2(-g.x, g.z));
+      }
+    }
     if (this.sampleSource !== source) {
       this.peakTime = null;
       this.gravityBaseline = null;
@@ -355,11 +403,11 @@ export class PositionTracker {
         (gLength - this.gravityBaseline) * (1 - Math.exp(-Math.min(Math.max(dt, 0), 0.15) / 1.2));
       signal = gLength - this.gravityBaseline;
       // Some phones supply a zero-filled linear stream alongside real gravity-inclusive motion.
-      if (valid(a)) {
+      if (validAxes(a)) {
         if (Math.hypot(a.x, a.y, a.z) > 0.04) this.lastLinearActivity = now;
         if (now - this.lastLinearActivity < 400) signal = (a.x * g.x + a.y * g.y + a.z * g.z) / gLength;
       }
-    } else if (valid(a)) {
+    } else if (validAxes(a)) {
       // Linear acceleration without gravity has no vertical reference. Use the
       // magnitude so holding the phone upright does not discard every footfall.
       signal = Math.hypot(a.x, a.y, a.z);
@@ -446,13 +494,19 @@ export class PositionTracker {
     if (!this.hasInitialPosition) return;
     this.lastStep = timestamp;
     this.stepCount++;
+    this.walkedMetres += this.stepLengthMeters;
+    const previousDistance = this.distanceWalked;
     const length = this.stepLengthMeters * this.pixelsPerMeter;
     this.rawPosition = {
       x: this.rawPosition.x + length * Math.sin(radians(this.heading)),
       y: this.rawPosition.y - length * Math.cos(radians(this.heading)),
     };
     if (this.constrainToGraph) this.advanceOnGraph(length);
-    else this.snappedPosition = { ...this.rawPosition };
+    else {
+      this.snappedPosition = { ...this.rawPosition };
+      this.distanceWalked += this.stepLengthMeters;
+    }
+    this.lastMappedStepMetres = this.distanceWalked - previousDistance;
     this.notifyUpdate();
   }
   simulateStep(heading = null) {

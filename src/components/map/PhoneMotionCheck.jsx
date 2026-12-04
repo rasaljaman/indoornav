@@ -1,9 +1,12 @@
+import WalkReadings from './WalkReadings';
+import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PositionTracker } from '../../lib/positioning';
 
 export default function PhoneMotionCheck({ mapUrl }) {
   const session = useRef(null);
+  const [stride] = useWalkingStepLength();
   const [phase, setPhase] = useState('idle');
   const [reading, setReading] = useState(null);
   useEffect(() => () => {
@@ -13,19 +16,18 @@ export default function PhoneMotionCheck({ mapUrl }) {
   }, []);
 
   async function start() {
-    const tracker = new PositionTracker();
+    const tracker = new PositionTracker({ stepLengthMeters: stride });
     const run = { tracker };
     session.current = run;
     setReading(null);
     setPhase('permission');
-    const { granted } = await PositionTracker.requestPermission({ requireOrientation: false });
+    const { granted } = await PositionTracker.requestPermission();
     if (session.current !== run) return;
     if (!granted) {
       setPhase('denied');
       return;
     }
     tracker.reset();
-    tracker.align(0, true);
     const unsubscribe = tracker.onUpdate(state => {
       setReading(state);
       if (state.status === 'paused') finish('paused');
@@ -37,7 +39,7 @@ export default function PhoneMotionCheck({ mapUrl }) {
       setPhase(result);
     }
     setPhase('walking');
-    tracker.start();
+    tracker.startWalk(0);
     run.timer = setTimeout(() => {
       tracker.notifyUpdate();
       finish('done');
@@ -60,6 +62,7 @@ export default function PhoneMotionCheck({ mapUrl }) {
           ? 'Readings arrived, but the phone reported almost no change in acceleration during the walk.'
           : 'The phone reported motion, but the step detector did not recognise a footfall.') :
           'No motion readings reached this page. Check motion access in Chrome site settings and try again.' : ''}</p>
+    {reading && <WalkReadings reading={reading} detailsOnly />}
     <Link to={mapUrl}>Open visitor map</Link>
   </main>;
 }

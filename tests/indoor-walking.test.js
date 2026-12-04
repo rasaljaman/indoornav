@@ -20,6 +20,49 @@ const a = { id: 'a', x: 0, y: 0 },
 const edge = (from_node, to_node) => ({ from_node, to_node });
 const triangle = [edge('a', 'b'), edge('b', 'c'), edge('c', 'a')];
 
+test('capture and visitor share three-axis movement, tilt, turns and stride while retaining distinct map constraints', () => {
+  for (const constrained of [false,true]) {
+    const tracker = new PositionTracker({pixelsPerMeter:1,stepLengthMeters:0.6,
+      nodes: constrained ? [a,{...b,x:0.8}] : [], edges: constrained ? [edge('a','b')] : []});
+    tracker.reset(0,0,0,'a');
+    tracker.startWalk(0);
+    let reading;
+    tracker.onUpdate(state => { reading = state; });
+    const gravity = {x:0,y:4.9,z:4.9*Math.sqrt(3)};
+    // Rotate about world vertical with a phone pitched at 30 degrees.
+    for (let i=0;i<=20;i++) {
+      tracker.processAcceleration(i*50,gravity,null,'Accelerometer');
+      tracker.processRotation(i*50,{x:0,y:-45,z:-45*Math.sqrt(3)},'Gyroscope');
+    }
+    close(reading.heading,90);
+    close(reading.pitch,30);
+    assert.equal(reading.stepCount,0);
+    for (let step=0;step<2;step++) {
+      for (const [i,z] of [0,2,1,0,-0.8,0].entries()) {
+        tracker.processAcceleration(1100+step*550+i*40,{x:0,y:gravity.y+z/2,z:gravity.z+z*Math.sqrt(3)/2},null,'Accelerometer');
+      }
+    }
+    assert.equal(reading.stepCount,2);
+    close(reading.walkedMetres,1.2);
+    close(reading.stepLengthMetres,0.6);
+    close(reading.lastMappedStepMetres,constrained ? 0.2 : 0.6);
+    close(reading.x,constrained ? 0.8 : 1.2);
+    close(reading.rotation.y,-45);
+    tracker.startWalk(180);
+    close(reading.walkedMetres,1.2);
+    close(reading.mappedMetres,0);
+  }
+});
+
+test('an optional orientation rejection still permits an explicitly aligned walk', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { isSecureContext: true,
+    DeviceMotionEvent: {requestPermission: async () => 'granted'},
+    DeviceOrientationEvent: {requestPermission: async () => { throw Error('unavailable'); }} };
+  try { assert.deepEqual(await PositionTracker.requestPermission(),{granted:true}); }
+  finally { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; }
+});
+
 test('counts brief 60 Hz footfalls across ten minutes and does not move during a stationary interval', () => {
   const t = new PositionTracker({pixelsPerMeter:1,stepLengthMeters:0.65});
   t.reset(0,0,90);
@@ -182,7 +225,7 @@ test('gyro-only turning and acceleration including gravity work without absolute
     tracker.handleDeviceMotion({
       ...motion(i * 50, 0),
       acceleration: null,
-      rotationRate: { alpha: -90, beta: 0, gamma: 0 },
+      rotationRate: { alpha: 0, beta: 0, gamma: -90 },
     });
   }
   close(heading, 135);

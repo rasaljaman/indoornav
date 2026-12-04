@@ -1,3 +1,5 @@
+import WalkReadings from '../../components/map/WalkReadings';
+import { useWalkingScreen } from '../../lib/useWalkingScreen';
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import WalkCalibration from '../../components/map/WalkCalibration';
 import PhoneMotionCheck from '../../components/map/PhoneMotionCheck';
@@ -23,7 +25,7 @@ import {
   pinOnNetwork,
   routeVenue,
 } from '../../lib/compound';
-import { trackingMessages, PositionTracker, mapBearing } from '../../lib/positioning';
+import { PositionTracker, mapBearing } from '../../lib/positioning';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -56,16 +58,7 @@ function VenueView({ slug }) {
   const [alignment, setAlignment] = useState(null);
   const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
-  const walkingOnScreen = tracking && live?.status !== 'paused';
-  useEffect(() => {
-    if (!walkingOnScreen || !navigator.wakeLock) return;
-    let ended = false, lock;
-    navigator.wakeLock.request('screen').then(acquired => {
-      if (ended) void acquired.release();
-      else lock = acquired;
-    }).catch(() => { /* The browser can decline in power-saving mode. */ });
-    return () => { ended = true; void lock?.release(); };
-  }, [walkingOnScreen]);
+  useWalkingScreen(tracking && live?.status !== 'paused');
   useEffect(() => listenNetworkStatus(setOnline), []);
   useEffect(() => {
     let active = true;
@@ -251,16 +244,13 @@ function VenueView({ slug }) {
   async function startWalking(heading) {
     const t = tracker.current;
     if (!t || heading == null) return;
-    const permission = await PositionTracker.requestPermission({ requireOrientation: false });
+    const permission = await PositionTracker.requestPermission();
     if (t !== tracker.current) return;
     if (!permission.granted) {
       setNotice('Motion access is unavailable. Allow motion sensors for this site, then try again.');
       return;
     }
-    t.stop();
-    t.align(heading, true);
-    t.notifyUpdate();
-    t.start();
+    t.startWalk(heading);
     setLayer(anchor.floor_id);
     setTracking(true);
     setNotice('');
@@ -490,16 +480,10 @@ function VenueView({ slug }) {
                   </details>
                 </>
               ) : <>
-                <p role="status">{live?.status === 'missing' && live?.sensorError === 'NotAllowedError'
-                  ? 'Motion access is blocked. Allow motion sensors in Chrome site settings, then start again.'
-                  : trackingMessages[live?.status]} · {live?.stepCount || 0} steps</p>
-                <p className="walking-readings">{live?.samples
-                  ? `${live.source} · ${live.samples} readings · ${live.mappedMetres.toFixed(1)} m along the map since alignment`
-                  : 'Waiting for the first motion reading from this phone.'}</p>
+                <WalkReadings reading={live} />
                 {live?.samples >= 60 && live.stepsSinceAlignment === 0 && <p>Motion data is reaching the map. Walk a few normal steps with the phone in your hand.</p>}
                 {(live?.status === 'missing' || (live?.samples >= 60 && live.stepsSinceAlignment === 0)) &&
                   <a href="?check=motion">Test phone motion for 10 seconds</a>}
-                {live?.fixedHeading && live?.status === 'ready' && <p>Using your selected direction. Set a new direction when you turn.</p>}
                 <div className="atlas-row">
                   <button onClick={chooseDirectionAgain}>{live?.status === 'paused' ? 'Resume at this spot' : 'Set walking direction'}</button>
                   <button onClick={() => setScanner(true)}>Scan to re-anchor</button>
