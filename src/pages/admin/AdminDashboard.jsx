@@ -1,7 +1,7 @@
 import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Plus, QrCode } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase } from '../../lib/offlineCache';
@@ -18,6 +18,7 @@ export default function AdminDashboard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [editingSite, setEditingSite] = useState(false);
   const refresh = useCallback(async () => {
     const { data: org } = await supabase
       .from('organizations')
@@ -79,6 +80,27 @@ export default function AdminDashboard() {
       setParams({ compound: data.id });
     });
   }
+  function updateCompound(event) {
+    event.preventDefault();
+    if (!compound || busy) return;
+    const form = new FormData(event.currentTarget);
+    const width_m = Math.round(Number(form.get('width')));
+    const height_m = Math.round(Number(form.get('height')));
+    const name = String(form.get('name') || '').trim();
+    if (!name || !(width_m >= 10 && width_m <= 20000) || !(height_m >= 10 && height_m <= 20000)) {
+      setError('Enter a site name and dimensions between 10 and 20,000 m.');
+      return;
+    }
+    run(async () => {
+      await supabase
+        .from('compounds')
+        .update({ name, width_m, height_m })
+        .eq('id', compound.id)
+        .throwOnError();
+      await refresh();
+      setEditingSite(false);
+    });
+  }
   function addFloor(event) {
     event.preventDefault();
     const form = event.currentTarget,
@@ -101,6 +123,10 @@ export default function AdminDashboard() {
         await supabase.from(table).delete().eq('id', id).select('id').single().throwOnError();
         await refresh();
         if (table === 'buildings') setParams(compound ? { compound: compound.id } : {});
+        if (table === 'compounds') {
+          setEditingSite(false);
+          setParams({});
+        }
       });
   }
   const unplaced =
@@ -211,6 +237,7 @@ export default function AdminDashboard() {
                   value={compound?.id}
                   onChange={(e) => {
                     setCreating(false);
+                    setEditingSite(false);
                     setParams({ compound: e.target.value });
                   }}
                 >
@@ -223,11 +250,49 @@ export default function AdminDashboard() {
               </label>
             )}
             {compound && (
-              <button onClick={() => setCreating((v) => !v)}>
-                <Plus size={16} /> New site
-              </button>
+              <>
+                <button type="button" onClick={() => { setEditingSite((v) => !v); setCreating(false); }}>
+                  <Pencil size={15} /> {compound.width_m} × {compound.height_m} m
+                </button>
+                <button type="button" onClick={() => { setCreating((v) => !v); setEditingSite(false); }}>
+                  <Plus size={16} /> New site
+                </button>
+                <button
+                  type="button"
+                  className="atlas-danger"
+                  disabled={busy}
+                  onClick={() => remove('compounds', compound.id, `site "${compound.name}"`)}
+                >
+                  <Trash2 size={15} /> Remove site
+                </button>
+              </>
             )}
           </div>
+          {editingSite && compound && (
+            <form key={compound.id} onSubmit={updateCompound} className="atlas-card">
+              <h2>Edit site size</h2>
+              <div className="atlas-inline">
+                <label>
+                  Site name
+                  <input name="name" required maxLength={120} defaultValue={compound.name} />
+                </label>
+                <label>
+                  Width (m)
+                  <input type="number" name="width" min="10" max="20000" defaultValue={compound.width_m} required />
+                </label>
+                <label>
+                  Depth (m)
+                  <input type="number" name="height" min="10" max="20000" defaultValue={compound.height_m} required />
+                </label>
+                <button type="submit" className="atlas-primary" disabled={busy}>
+                  Save site
+                </button>
+                <button type="button" onClick={() => setEditingSite(false)} disabled={busy}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
           {(creating || !compound) && (
             <form onSubmit={addCompound} className="atlas-card">
               <h2>Create a site</h2>
