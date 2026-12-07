@@ -1,16 +1,47 @@
-# React + Vite
+# IndoorNav
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+IndoorNav helps visitors find their way around a building. Visitors can scan a QR sign to open a map and get directions. Admins can edit floor plans and print QR signs.
 
-Currently, two official plugins are available:
+## Install
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Install Git and Node.js 22.12 or newer with npm. Open a terminal and run:
 
-## React Compiler
+```sh
+git clone https://github.com/rasaljaman/indoornav.git
+cd indoornav
+npm ci
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Connect to the shared project
 
-## Expanding the Oxlint configuration
+Ask the project maintainer for the shared Supabase project URL and its public anon key. If you need to edit maps, ask for an admin account too.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Create a file named `.env` next to `package.json` by copying [.env.example](.env.example). In PowerShell, run `Copy-Item .env.example .env`. On macOS or Linux, run `cp .env.example .env`.
+
+Open `.env` and replace the two placeholders with the values you received:
+
+```dotenv
+VITE_SUPABASE_URL=https://your-project-id.supabase.co
+VITE_SUPABASE_ANON_KEY=your-public-anon-key
+```
+
+The `.env` file holds settings for your local copy. Vite reads it when it starts, so restart the dev server after editing it. Git ignores this file. Values prefixed with `VITE_` are visible in the browser. Use only the public client key here.
+
+If you print QR signs for visitors, set `VITE_PUBLIC_APP_URL` to the deployed site's URL so the signs open on their phones. For local development you can leave it unset.
+
+## Run locally
+
+```sh
+npm run dev
+```
+
+Open [localhost:3000](http://localhost:3000) in your browser. Edits appear as you save. Press Ctrl+C in the terminal to stop the server.
+
+## Build and preview
+
+```sh
+npm run build
+npm run preview
+```
+
+The build creates the production site in `dist/` using the environment values present at build time. The preview command serves that build locally. Open the URL it prints in the terminal.
