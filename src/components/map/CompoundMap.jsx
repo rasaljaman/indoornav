@@ -175,7 +175,7 @@ export default function CompoundMap({
       <svg
         ref={ref}
         viewBox={[viewX, viewY, width, height].join(' ')}
-        aria-label={compound.name + ' compound map'}
+        aria-label={compound.name + ' site map'}
         role="img"
         style={{ cursor: onPoint ? 'crosshair' : 'grab' }}
         onPointerDown={down}
@@ -206,7 +206,7 @@ export default function CompoundMap({
         />
         {compound.boundary?.length >= 3 && <polygon
           points={compound.boundary.join(' ')} fill="#deebdd" stroke="#488264"
-          strokeWidth={unit * 2} pointerEvents="none" aria-label="Walked compound boundary"
+          strokeWidth={unit * 2} pointerEvents="none" aria-label="Walked site boundary"
         />}
         {showGrid && <rect width={w} height={h} fill="url(#atlas-grid)" />}
         {ordered.map((f) => {
@@ -349,7 +349,7 @@ export default function CompoundMap({
           <Minus size={18} />
         </button>
         <button
-          aria-label="Fit compound"
+          aria-label="Fit site"
           onClick={() => {
             setZoom(1);
             setPan([0, 0]);

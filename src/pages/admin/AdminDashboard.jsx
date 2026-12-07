@@ -113,7 +113,7 @@ export default function AdminDashboard() {
       <header className="atlas-head">
         <div>
           <p>{bundle?.org.name || 'IndoorNav'} / Map studio</p>
-          <h1>{building?.name || 'Compound maps'}</h1>
+          <h1>{building?.name || 'Site maps'}</h1>
         </div>
         {bundle && (
           <Link className="atlas-button" to={'/' + bundle.org.slug}>
@@ -137,7 +137,7 @@ export default function AdminDashboard() {
       ) : building ? (
         <>
           <button onClick={() => setParams(compound ? { compound: compound.id } : {})}>
-            <ArrowLeft size={16} /> {compound?.name || 'Compounds'}
+            <ArrowLeft size={16} /> {compound?.name || 'Sites'}
           </button>
           <section className="atlas-card">
             <h2>
@@ -207,7 +207,7 @@ export default function AdminDashboard() {
               <label>
                 <Map size={17} />
                 <select
-                  aria-label="Active compound"
+                  aria-label="Active site"
                   value={compound?.id}
                   onChange={(e) => {
                     setCreating(false);
@@ -224,15 +224,15 @@ export default function AdminDashboard() {
             )}
             {compound && (
               <button onClick={() => setCreating((v) => !v)}>
-                <Plus size={16} /> New compound
+                <Plus size={16} /> New site
               </button>
             )}
           </div>
           {(creating || !compound) && (
             <form onSubmit={addCompound} className="atlas-card">
-              <h2>Create a compound</h2>
-              <label>Compound name
-                <input name="name" required maxLength={120} placeholder="Main campus" />
+              <h2>Create a site</h2>
+              <label>Site name
+                <input name="name" required maxLength={120} placeholder="Main site" />
               </label>
               <CompoundMeasurement busy={busy} />
             </form>

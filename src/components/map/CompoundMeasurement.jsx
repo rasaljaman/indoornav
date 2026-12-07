@@ -77,19 +77,67 @@ export default function CompoundMeasurement({ busy }) {
         </label>
         <button type="button" className="atlas-primary" disabled={starting} onClick={start}>{starting ? 'Checking sensors…' : 'Start at corner 1'}</button>
       </>}
-      {mode === 'walking' && <>
-        <strong>{metres(current?.metres || 0)} walked · {corners.length} corners marked</strong>
-        <p>Keep the phone pointing along your walk. Tap at each new corner before turning. Back at corner 1, finish the loop.</p>
-        {reading?.status === 'paused' ? <p role="status">The walk was interrupted. Restart at corner 1.</p>
-          : reading?.status === 'missing' && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
-        {reading?.fixedHeading && <p role="status">Waiting for a direction sensor to register your turns.</p>}
-        <button type="button" className="atlas-primary" disabled={!canMark} onClick={()=>{setCorners([...corners,current]);setError('');}}>Mark corner {corners.length+1}</button>
-        <button type="button" disabled={corners.length<3 || !canMark} onClick={finish}>Finish at corner 1</button>
-        {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
-      </>}
+      {mode === 'walking' && (() => {
+        const previewPts = current ? [...corners, current] : corners;
+        const xs = previewPts.map((p) => p.x);
+        const ys = previewPts.map((p) => p.y);
+        const minX = Math.min(...xs);
+        const minY = Math.min(...ys);
+        const span = Math.max(4, Math.max(...xs) - minX, Math.max(...ys) - minY);
+        const pad = span * 0.15;
+        const r = span * 0.025;
+        return <>
+          <strong>{metres(current?.metres || 0)} walked · {corners.length} corners marked</strong>
+          <p>Tap at each corner to drop a point. Straight border lines connect each corner in order. Back at corner 1, finish the loop.</p>
+          <svg
+            aria-label="Live site border preview"
+            role="img"
+            viewBox={`${minX - pad} ${minY - pad} ${span + pad * 2} ${span + pad * 2}`}
+          >
+            {corners.length >= 2 && (
+              <polyline
+                points={corners.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke="#238055"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {current && (
+              <line
+                x1={corners.at(-1).x}
+                y1={corners.at(-1).y}
+                x2={current.x}
+                y2={current.y}
+                stroke="#488264"
+                strokeWidth="2"
+                strokeDasharray="5 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {corners.map((p, i) => (
+              <circle
+                key={i}
+                cx={p.x}
+                cy={p.y}
+                r={i === 0 ? r * 1.3 : r}
+                fill={i === 0 ? '#18593c' : '#238055'}
+              />
+            ))}
+            {current && <circle cx={current.x} cy={current.y} r={r * 0.9} fill="#2563eb" />}
+          </svg>
+          {reading?.status === 'paused' ? <p role="status">The walk was interrupted. Restart at corner 1.</p>
+            : reading?.status === 'missing' && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
+          {reading?.fixedHeading && <p role="status">Waiting for a direction sensor to register your turns.</p>}
+          <button type="button" className="atlas-primary" disabled={!canMark} onClick={()=>{setCorners([...corners,current]);setError('');}}>Mark corner {corners.length+1}</button>
+          <button type="button" disabled={corners.length<3 || !canMark} onClick={finish}>Finish at corner 1</button>
+          {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
+        </>;
+      })()}
       {mode === 'review' && result && <>
         <strong>Estimated boundary · {metres(result.perimeter)}</strong>
-        <svg aria-label="Measured compound outline" role="img" viewBox={[-1,-1,result.width+2,result.depth+2].join(' ')}>
+        <svg aria-label="Measured site outline" role="img" viewBox={[-1,-1,result.width+2,result.depth+2].join(' ')}>
           <polygon points={result.points.join(' ')} fill="#daeeda" stroke="#238055" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
         </svg>
         <p>{metres(result.width)} wide × {metres(result.depth)} deep · {result.area.toFixed(1)} m²</p>
@@ -102,6 +150,6 @@ export default function CompoundMeasurement({ busy }) {
       {(mode === 'walking' || mode === 'review') && <button type="button" disabled={busy} onClick={()=>reset('setup')}>Restart measurement</button>}
       <button type="button" disabled={busy} onClick={()=>reset('manual')}>Enter dimensions manually</button>
     </>}
-    {(mode === 'manual' || mode === 'review') && <button type="submit" className="atlas-primary" disabled={busy}>Create compound</button>}
+    {(mode === 'manual' || mode === 'review') && <button type="submit" className="atlas-primary" disabled={busy}>Create site</button>}
   </div>;
 }

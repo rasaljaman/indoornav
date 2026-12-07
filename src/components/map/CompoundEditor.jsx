@@ -143,7 +143,7 @@ export default function CompoundEditor({ compound, bundle, onBuilding, refresh, 
       !window.confirm(
         'Remove ' +
           focus.name +
-          ' from the compound map? Its building and floor plans will remain available.',
+          ' from the site map? Its building and floor plans will remain available.',
       )
     )
       return;

@@ -34,7 +34,7 @@ export function measureBoundary(corners, end) {
   const xs = vertices.map(p=>p.x), ys = vertices.map(p=>p.y);
   const left = Math.min(...xs), top = Math.min(...ys);
   const width = Math.max(...xs)-left, depth = Math.max(...ys)-top;
-  if (Math.max(width,depth)>20000) throw Error('The compound exceeds the 20,000 m map limit.');
+  if (Math.max(width,depth)>20000) throw Error('The site exceeds the 20,000 m map limit.');
   return { points: vertices.map(p=>[p.x-left,p.y-top]), width, depth, sides,
     perimeter: sides.reduce((a,b)=>a+b,0), area: Math.abs(twiceArea)/2 };
 }

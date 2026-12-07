@@ -339,7 +339,7 @@ function VenueView({ slug }) {
         </div>
         {compounds.length > 0 && (
           <label>
-            Compound{' '}
+            Site{' '}
             <select
               value={compound?.id || ''}
               onChange={(e) => {
