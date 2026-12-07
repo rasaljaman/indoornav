@@ -179,6 +179,8 @@ export default function CanvasManager({
   pixelsPerMeter = 1,
   siteContext = null,
   belowFloorData = null,
+  lockedIds = new Set(),
+  hiddenIds = new Set(),
   selection = { type: null, id: null, ids: new Set() },
   onSelect,
   onRoomsChange,
@@ -1669,6 +1671,8 @@ export default function CanvasManager({
         {layers.rooms !== false && (
           <Layer>
             {rooms.map((room) => {
+              if (hiddenIds.has(room.id)) return null;
+              const isLocked = lockedIds.has(room.id);
               const style = THEME.rooms[room.category] || {fill:CATEGORY_COLORS[room.category] || THEME.rooms.other.fill,stroke:"#9da99b"};
               const isSelected =
                 selection.id === room.id || selection.ids?.has(room.id);
@@ -1683,8 +1687,8 @@ export default function CanvasManager({
                 <Group key={room.id}>
                   {/* Draggable Room Body */}
                   <Group
-                    touchEditable={isSelected}
-                    draggable={currentTool === 'select'}
+                    touchEditable={isSelected && !isLocked}
+                    draggable={currentTool === 'select' && !isLocked}
                     onClick={(e) => handleRoomClick(e, room.id)}
                     onTap={(e) => handleRoomClick(e, room.id)}
                     onDragMove={(e) => handleRoomDragMove(e, room.id)}
@@ -1721,7 +1725,7 @@ export default function CanvasManager({
                   </Group>
 
                   {/* Vertex Reshaping Handles for Single Selected Room in Select Mode */}
-                  {isSelected && (!selection.ids || selection.ids.size <= 1) && currentTool === 'select' && shapeData && (
+                  {isSelected && !isLocked && (!selection.ids || selection.ids.size <= 1) && currentTool === 'select' && shapeData && (
                     <Group listening={true}>
                       {Array.from({ length: shapeData.length / 2 }).map((_, vIdx) => (
                         <Circle
@@ -1836,6 +1840,8 @@ export default function CanvasManager({
           <Layer>
             {/* Render Walls */}
             {walls.map((wall) => {
+              if (hiddenIds.has(wall.id)) return null;
+              const isLocked = lockedIds.has(wall.id);
               const wallDoors = doors.filter((d) => d.wall_id === wall.id);
               const segments = getWallSegmentsWithDoors(wall, wallDoors);
               const isSelected =
@@ -1845,8 +1851,8 @@ export default function CanvasManager({
               return (
                 <Group
                   key={wall.id}
-                  touchEditable={isSelected}
-                  draggable={currentTool === 'select'}
+                  touchEditable={isSelected && !isLocked}
+                  draggable={currentTool === 'select' && !isLocked}
                   onClick={(e) => handleWallClick(e, wall.id)}
                   onTap={(e) => handleWallClick(e, wall.id)}
                   onDragEnd={(e) => handleWallDragEnd(e, wall.id)}
@@ -1870,7 +1876,8 @@ export default function CanvasManager({
                       points={[seg.x1, seg.y1, seg.x2, seg.y2]}
                       stroke={isSelected ? '#2563EB' : '#1E293B'}
                       strokeWidth={thickness}
-                      lineCap="butt"
+                      lineCap="round"
+                      lineJoin="round"
                       hitStrokeWidth={Math.max(16, thickness + 10 / scale)}
                     />
                   ))}
@@ -1890,7 +1897,7 @@ export default function CanvasManager({
                   )}
 
                   {/* Endpoint drag handles when single-selected */}
-                  {isSelected && (!selection.ids || selection.ids.size <= 1) && currentTool === 'select' && (
+                  {isSelected && !isLocked && (!selection.ids || selection.ids.size <= 1) && currentTool === 'select' && (
                     <>
                       <Circle
                         x={wall.x1}
@@ -1924,6 +1931,7 @@ export default function CanvasManager({
 
             {/* Render Doors */}
             {doors.map((door) => {
+              if (hiddenIds.has(door.id)) return null;
               const wall = walls.find((w) => w.id === door.wall_id);
               if (!wall) return null;
               const isSelected =
@@ -2079,6 +2087,8 @@ export default function CanvasManager({
 
           {/* Nodes */}
           {nodes.map((node) => {
+            if (hiddenIds.has(node.id)) return null;
+            const isLocked = lockedIds.has(node.id);
             const hasQr = qrPoints.some((q) => q.node_id === node.id);
             const ns = NODE_STYLES[node.type] || NODE_STYLES.junction;
             const isSelected =
@@ -2091,8 +2101,8 @@ export default function CanvasManager({
                 key={node.id}
                 x={isNaN(node.x) ? 0 : node.x}
                 y={isNaN(node.y) ? 0 : node.y}
-                touchEditable={isSelected}
-                draggable={currentTool === 'select'}
+                touchEditable={isSelected && !isLocked}
+                draggable={currentTool === 'select' && !isLocked}
                 onClick={(e) => handleNodeClick(e, node)}
                 onTap={(e) => handleNodeClick(e, node)}
                 onDragMove={(e) => handleNodeDragMove(e, node.id)}

@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, DoorOpen, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, Footprints, ArrowRight, X } from 'lucide-react';
+import { ArrowLeft, DoorOpen, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, Footprints, ArrowRight, X, Layers } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase, getFloorDataFromOrgData } from '../../lib/offlineCache';
 import MapToolbar from '../../components/map/MapToolbar';
 import CanvasManager from '../../components/map/CanvasManager';
 import ElementPropertiesPanel from '../../components/map/ElementPropertiesPanel';
+import ElementsListPanel from '../../components/map/ElementsListPanel';
 import { ScaleCalibrationModal, BlueprintUploadModal } from '../../components/map/MapModals';
 import WalkCapturePanel from '../../components/map/WalkCapturePanel';
 import { useMapHistory } from '../../hooks/useMapHistory';
@@ -52,6 +53,39 @@ function FloorEditor() {
   const [siteContext, setSiteContext] = useState(null);
   const [belowFloorData, setBelowFloorData] = useState(null);
   const [pendingShaftConnectors, setPendingShaftConnectors] = useState([]);
+  const [elementsOpen, setElementsOpen] = useState(false);
+  const [lockedIds, setLockedIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem(`indoornav.locked.${floorId}`);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [hiddenIds, setHiddenIds] = useState(() => new Set());
+
+  const toggleLockId = useCallback((id) => {
+    setLockedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(`indoornav.locked.${floorId}`, JSON.stringify([...next]));
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
+  }, [floorId]);
+
+  const toggleHideId = useCallback((id) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   // Grid & Snap state
   const [gridVisible, setGridVisible] = useState(true);
@@ -335,6 +369,7 @@ function FloorEditor() {
   }, [pushState]);
 
   const handleDeleteWall = useCallback((wallId) => {
+    if (lockedIds.has(wallId)) return;
     pushState((prev) => {
       const remainingWalls = (prev.walls || []).filter((w) => w.id !== wallId);
       const childDoors = (prev.doors || []).filter((d) => d.wall_id === wallId);
@@ -353,6 +388,7 @@ function FloorEditor() {
   }, [pushState]);
 
   const handleDeleteDoor = useCallback((doorId) => {
+    if (lockedIds.has(doorId)) return;
     pushState((prev) => ({
       ...prev,
       doors: (prev.doors || []).filter((d) => d.id !== doorId),
@@ -405,9 +441,11 @@ function FloorEditor() {
   const handleDeleteSelected = useCallback(() => {
     if (!selection.id && (!selection.ids || selection.ids.size === 0)) return;
 
-    const idsToDelete = selection.ids && selection.ids.size > 0
+    const rawIds = selection.ids && selection.ids.size > 0
       ? Array.from(selection.ids)
       : [selection.id];
+    const idsToDelete = rawIds.filter((id) => !lockedIds.has(id));
+    if (idsToDelete.length === 0) return;
 
     pushState((prev) => {
       const remainingRooms = prev.rooms.filter((r) => !idsToDelete.includes(r.id));
@@ -875,6 +913,16 @@ function FloorEditor() {
         </button>
 
         <strong className="floor-mobile-name">{floorData?.name || 'Map editor'}</strong>
+        <button
+          type="button"
+          className="pointer-events-auto flex items-center gap-1.5 text-xs bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 rounded-xl border border-border cursor-pointer"
+          aria-pressed={elementsOpen}
+          onClick={() => { setElementsOpen((v) => !v); setOptionsOpen(false); }}
+          title="List, lock, or hide floor elements"
+        >
+          <Layers size={14} />
+          <span>Elements ({rooms.length + walls.length + doors.length + nodes.length})</span>
+        </button>
         <button className="floor-options-toggle pointer-events-auto" aria-expanded={optionsOpen}
           aria-controls="floor-options" onClick={() => setOptionsOpen(open => !open)}>
           Options <ChevronDown size={16} />
@@ -1119,6 +1167,8 @@ function FloorEditor() {
         pixelsPerMeter={pixelsPerMeter}
         siteContext={siteContext}
         belowFloorData={layers.belowFloor !== false ? belowFloorData : null}
+        lockedIds={lockedIds}
+        hiddenIds={hiddenIds}
         selection={selection}
         onSelect={handleSelect}
         onRoomsChange={handleRoomsChange}
@@ -1155,6 +1205,8 @@ function FloorEditor() {
 
       {/* Unified Element Properties Inspector Panel */}
       <ElementPropertiesPanel
+        lockedIds={lockedIds}
+        onToggleLock={toggleLockId}
         selection={selection}
         rooms={liveReshapingRoom ? rooms.map((r) => (r.id === liveReshapingRoom.id ? { ...r, shape_data: liveReshapingRoom.shape_data } : r)) : rooms}
         nodes={nodes}
@@ -1192,6 +1244,7 @@ function FloorEditor() {
         onDeleteNode={handleDeleteNode}
         onDeleteEdge={handleDeleteEdge}
         onUpdateWall={(updatedWall) => {
+          if (lockedIds.has(updatedWall.id)) return;
           pushState((prev) => ({
             ...prev,
             walls: (prev.walls || []).map((w) => (w.id === updatedWall.id ? updatedWall : w)),
@@ -1199,6 +1252,7 @@ function FloorEditor() {
         }}
         onDeleteWall={handleDeleteWall}
         onUpdateDoor={(updatedDoor) => {
+          if (lockedIds.has(updatedDoor.id)) return;
           pushState((prev) => ({
             ...prev,
             doors: (prev.doors || []).map((d) => (d.id === updatedDoor.id ? updatedDoor : d)),
@@ -1227,6 +1281,25 @@ function FloorEditor() {
         onToggleQr={handleToggleQr}
         onClose={() => setSelection({ type: null, id: null, ids: new Set(), items: [] })}
       />
+
+      {elementsOpen && (
+        <ElementsListPanel
+          rooms={rooms}
+          walls={walls}
+          doors={doors}
+          nodes={nodes}
+          pixelsPerMeter={pixelsPerMeter}
+          selection={selection}
+          lockedIds={lockedIds}
+          hiddenIds={hiddenIds}
+          onSelect={(sel) => {
+            setSelection({ type: sel.type, id: sel.id, ids: new Set([sel.id]), items: [] });
+          }}
+          onToggleLock={toggleLockId}
+          onToggleHide={toggleHideId}
+          onClose={() => setElementsOpen(false)}
+        />
+      )}
 
       {/* Floating Prompt: Add Corridor Node at Door */}
       {doorNodeSuggestion && (

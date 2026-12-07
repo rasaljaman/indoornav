@@ -402,34 +402,7 @@ export default function VisitorMap({
             />
           )}
 
-          {/* Walls */}
-          {walls && walls.length > 0 && (
-            <Group key="visitor-walls">
-              {walls.map((wall) => {
-                const wallDoors = (doors || []).filter((d) => d.wall_id === wall.id);
-                const segments = getWallSegmentsWithDoors(wall, wallDoors);
-                const thickness = Math.max(3, (wall.thickness || 12)) / scale;
-
-                return (
-                  <Group key={`vwall-${wall.id}`}>
-                    {segments.map((seg, sIdx) => (
-                      <Line
-                        key={`${wall.id}-seg-${sIdx}`}
-                        points={[seg.x1, seg.y1, seg.x2, seg.y2]}
-                        stroke="#1E293B"
-                        strokeWidth={thickness}
-                        lineCap="round"
-                        lineJoin="round"
-                        listening={false}
-                      />
-                    ))}
-                  </Group>
-                );
-              })}
-            </Group>
-          )}
-
-          {/* Rooms - Pass 1: Polygons (sorted by area descending so larger rooms render first and smaller embedded rooms like baths render on top) */}
+          {/* Rooms - Pass 1: Polygons (rendered underneath walls so walls are never covered) */}
           <Group id="room-polygons">
             {[...rooms]
               .sort((a, b) => {
@@ -477,6 +450,33 @@ export default function VisitorMap({
                 );
               })}
           </Group>
+
+          {/* Walls (rendered on top of spaces so walls remain crisp and uncovered) */}
+          {walls && walls.length > 0 && (
+            <Group key="visitor-walls">
+              {walls.map((wall) => {
+                const wallDoors = (doors || []).filter((d) => d.wall_id === wall.id);
+                const segments = getWallSegmentsWithDoors(wall, wallDoors);
+                const thickness = Math.max(3, (wall.thickness || 12)) / scale;
+
+                return (
+                  <Group key={`vwall-${wall.id}`}>
+                    {segments.map((seg, sIdx) => (
+                      <Line
+                        key={`${wall.id}-seg-${sIdx}`}
+                        points={[seg.x1, seg.y1, seg.x2, seg.y2]}
+                        stroke="#1E293B"
+                        strokeWidth={thickness}
+                        lineCap="round"
+                        lineJoin="round"
+                        listening={false}
+                      />
+                    ))}
+                  </Group>
+                );
+              })}
+            </Group>
+          )}
 
           <Group listening={false}>{edges.map(edge=>{
             const a=nodeIndex.get(edge.from_node), b=nodeIndex.get(edge.to_node);

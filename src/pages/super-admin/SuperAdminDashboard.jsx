@@ -1,6 +1,7 @@
 import OrganizationIcon from '../../components/ui/OrganizationIcon';
 import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 export default function SuperAdminDashboard() {
@@ -15,6 +16,7 @@ export default function SuperAdminDashboard() {
   const [invitingOrgId, setInvitingOrgId] = useState(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [invitePassword, setInvitePassword] = useState('');
+  const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [inviteLoading, setInviteLoading] = useState(false);
 
@@ -300,14 +302,35 @@ export default function SuperAdminDashboard() {
               </div>
               <div>
                 <label className="input-label" htmlFor="invite-password">Initial Password</label>
-                <input id="invite-password"
-                  type="password"
-                  className="input-field"
-                  placeholder="••••••••"
-                  value={invitePassword}
-                  onChange={(e) => setInvitePassword(e.target.value)}
-                  required
-                />
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input id="invite-password"
+                    type={showInvitePassword ? 'text' : 'password'}
+                    className="input-field"
+                    style={{ paddingRight: '42px', width: '100%' }}
+                    placeholder="••••••••"
+                    value={invitePassword}
+                    onChange={(e) => setInvitePassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showInvitePassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowInvitePassword((v) => !v)}
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      background: 'none',
+                      border: 'none',
+                      padding: '4px',
+                      cursor: 'pointer',
+                      color: 'var(--color-text-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                    }}
+                  >
+                    {showInvitePassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
               </div>
             </div>
 

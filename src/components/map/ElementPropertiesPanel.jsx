@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CATEGORY_COLORS, CATEGORY_LABELS } from '../../lib/theme';
 import { resizeWallToMeters } from '../../lib/buildingFootprint';
-import { Trash2, X, Move, Compass, Tag, Link2, QrCode, Layers, BrickWall, DoorOpen, ArrowUpDown } from 'lucide-react';
+import { Trash2, X, Move, Compass, Tag, Link2, QrCode, Layers, BrickWall, DoorOpen, ArrowUpDown, Lock, Unlock } from 'lucide-react';
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS);
 
@@ -57,6 +57,8 @@ export default function ElementPropertiesPanel({
   onDeleteSelected,
   onToggleQr,
   onClose,
+  lockedIds = new Set(),
+  onToggleLock,
 }) {
   const [targetFloorId, setTargetFloorId] = useState('');
   const [targetNodeId, setTargetNodeId] = useState('');
@@ -68,6 +70,54 @@ export default function ElementPropertiesPanel({
   }
 
   const selectedCount = selection.ids ? selection.ids.size : selection.id ? 1 : 0;
+
+  if (selectedCount === 1 && selection.id && lockedIds.has(selection.id)) {
+    const item =
+      rooms.find((r) => r.id === selection.id) ||
+      nodes.find((n) => n.id === selection.id) ||
+      walls.find((w) => w.id === selection.id) ||
+      doors.find((d) => d.id === selection.id);
+    const title = item?.name || item?.label || selection.type || 'Element';
+    return (
+      <div className="floor-inspector" style={panelContainerStyle}>
+        <div style={headerStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Lock size={16} className="text-amber-700" />
+            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>{title} (Locked)</h3>
+          </div>
+          <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
+            <X size={16} />
+          </button>
+        </div>
+        <p style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', marginBottom: '14px', lineHeight: 1.5 }}>
+          This element is locked so it cannot be moved, resized, or deleted.
+        </p>
+        {onToggleLock && (
+          <button
+            type="button"
+            onClick={() => onToggleLock(selection.id)}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '9px 12px',
+              borderRadius: '10px',
+              border: '1px solid #d97706',
+              background: 'rgba(217, 119, 6, 0.12)',
+              color: '#b45309',
+              fontWeight: 600,
+              fontSize: '0.84rem',
+              cursor: 'pointer',
+            }}
+          >
+            <Unlock size={15} /> Unlock element
+          </button>
+        )}
+      </div>
+    );
+  }
 
   // ==========================================
   // MULTI-SELECTION VIEW
