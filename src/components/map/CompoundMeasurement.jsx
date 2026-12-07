@@ -31,6 +31,7 @@ export default function CompoundMeasurement({ busy }) {
   const [scaleMeters, setScaleMeters] = useState('100');
   const [traceCorners, setTraceCorners] = useState([]);
   const traceSvgRef = useRef(null);
+  const traceGroupRef = useRef(null);
 
   useWalkingScreen(mode === 'walking' && reading?.status !== 'paused');
 
@@ -85,15 +86,16 @@ export default function CompoundMeasurement({ busy }) {
   }
 
   function handleTraceSvgClick(e) {
-    if (!traceSvgRef.current || !traceImg) return;
-    const ctm = traceSvgRef.current.getScreenCTM();
+    const targetEl = traceGroupRef.current || traceSvgRef.current;
+    if (!targetEl || !traceImg) return;
+    const ctm = targetEl.getScreenCTM();
     let x, y;
     if (ctm) {
       const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
       x = pt.x;
       y = pt.y;
     } else {
-      const rect = traceSvgRef.current.getBoundingClientRect();
+      const rect = targetEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       x = ((e.clientX - rect.left) / rect.width) * traceImg.width;
       y = ((e.clientY - rect.top) / rect.height) * traceImg.height;
@@ -350,7 +352,7 @@ export default function CompoundMeasurement({ busy }) {
               style={{
                 width: '100%',
                 height: 'auto',
-                maxHeight: '420px',
+                display: 'block',
                 borderRadius: '10px',
                 border: '1px solid #cbd5e1',
                 cursor: 'crosshair',
@@ -358,7 +360,8 @@ export default function CompoundMeasurement({ busy }) {
                 background: '#f8fafc',
               }}
             >
-              <image href={traceImg.url} x="0" y="0" width={traceImg.width} height={traceImg.height} />
+              <g ref={traceGroupRef}>
+                <image href={traceImg.url} x="0" y="0" width={traceImg.width} height={traceImg.height} />
               {scalePts.length === 2 && (
                 <line
                   x1={scalePts[0].x}
@@ -406,6 +409,7 @@ export default function CompoundMeasurement({ busy }) {
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
+              </g>
             </svg>
             {traceStage === 'corners' && (
               <div className="atlas-inline">
