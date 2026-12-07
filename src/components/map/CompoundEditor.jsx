@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, Pencil, Plus, Undo2, Redo2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Image as ImageIcon, Pencil, Plus, Trash2, Undo2, Redo2 } from 'lucide-react';
 import CompoundMap from './CompoundMap';
 import { snapToWalkway, featureTypes, isWalkway } from '../../lib/compound';
 import { DEFAULT_PREVIEW_LABEL_CATEGORIES } from '../../lib/buildingFootprint';
@@ -25,7 +25,45 @@ export default function CompoundEditor({ compound, bundle, onBuilding, refresh, 
   const [previewLabels, setPreviewLabels] = useState(
     () => compound.preview_label_categories || DEFAULT_PREVIEW_LABEL_CATEGORIES,
   );
+  const [bgImg, setBgImg] = useState(null); // { url, natW, natH }
+  const [bgOpacity, setBgOpacity] = useState(0.45);
+  const [bgScale, setBgScale] = useState(100);
+  const [bgOffsetX, setBgOffsetX] = useState(0);
+  const [bgOffsetY, setBgOffsetY] = useState(0);
+  const [bgVisible, setBgVisible] = useState(true);
+  const bgInputRef = useRef(null);
   const [message, setMessage] = useState('');
+
+  useEffect(() => () => {
+    if (bgImg?.url) URL.revokeObjectURL(bgImg.url);
+  }, [bgImg]);
+
+  function handleBgUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (bgImg?.url) URL.revokeObjectURL(bgImg.url);
+    const url = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      setBgImg({ url, natW: img.naturalWidth || compound.width_m, natH: img.naturalHeight || compound.height_m });
+      setBgScale(100);
+      setBgOffsetX(0);
+      setBgOffsetY(0);
+      setBgVisible(true);
+    };
+    img.src = url;
+  }
+
+  const backgroundOverlay = (() => {
+    if (!bgImg || !bgVisible) return null;
+    const baseScale = Math.min(compound.width_m / bgImg.natW, compound.height_m / bgImg.natH);
+    const s = baseScale * (bgScale / 100);
+    const width = bgImg.natW * s;
+    const height = bgImg.natH * s;
+    const x = (compound.width_m - width) / 2 + bgOffsetX;
+    const y = (compound.height_m - height) / 2 + bgOffsetY;
+    return { url: bgImg.url, opacity: bgOpacity, x, y, width, height };
+  })();
 
   async function togglePreviewLabel(cat) {
     const next = previewLabels.includes(cat)
@@ -417,12 +455,89 @@ export default function CompoundEditor({ compound, bundle, onBuilding, refresh, 
             ))}
           </div>
         </details>
+        <details style={{ marginTop: '6px' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}>
+            Background image
+          </summary>
+          <div style={{ display: 'grid', gap: '8px', marginTop: '8px' }}>
+            <input
+              ref={bgInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleBgUpload}
+              style={{ fontSize: '0.78rem' }}
+            />
+            {bgImg && (
+              <>
+                <label className="atlas-check" style={{ fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={bgVisible} onChange={(e) => setBgVisible(e.target.checked)} />{' '}
+                  Show background
+                </label>
+                <label style={{ fontSize: '0.78rem' }}>
+                  Opacity ({Math.round(bgOpacity * 100)}%)
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="0.9"
+                    step="0.05"
+                    value={bgOpacity}
+                    onChange={(e) => setBgOpacity(Number(e.target.value))}
+                    style={{ width: '100%' }}
+                  />
+                </label>
+                <label style={{ fontSize: '0.78rem' }}>
+                  Scale ({bgScale}%)
+                  <input
+                    type="range"
+                    min="40"
+                    max="250"
+                    step="2"
+                    value={bgScale}
+                    onChange={(e) => setBgScale(Number(e.target.value))}
+                    style={{ width: '100%' }}
+                  />
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <label style={{ fontSize: '0.75rem' }}>
+                    Move X (m)
+                    <input
+                      type="number"
+                      step="1"
+                      value={bgOffsetX}
+                      onChange={(e) => setBgOffsetX(Number(e.target.value) || 0)}
+                    />
+                  </label>
+                  <label style={{ fontSize: '0.75rem' }}>
+                    Move Y (m)
+                    <input
+                      type="number"
+                      step="1"
+                      value={bgOffsetY}
+                      onChange={(e) => setBgOffsetY(Number(e.target.value) || 0)}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bgImg?.url) URL.revokeObjectURL(bgImg.url);
+                    setBgImg(null);
+                    if (bgInputRef.current) bgInputRef.current.value = '';
+                  }}
+                >
+                  <Trash2 size={14} /> Remove image
+                </button>
+              </>
+            )}
+          </div>
+        </details>
       </aside>
       <CompoundMap
         compound={compound}
         features={features}
         bundle={bundle}
         previewLabelCategories={previewLabels}
+        backgroundOverlay={backgroundOverlay}
         selected={selected}
         onSelect={(f) => {
           setSelected(f.id);

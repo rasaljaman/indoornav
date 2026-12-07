@@ -61,6 +61,7 @@ export default function CompoundMap({
   showGrid = false,
   bundle = null,
   previewLabelCategories = null,
+  backgroundOverlay = null,
 }) {
   const ref = useRef(null);
   const gesture = useRef(null);
@@ -214,6 +215,18 @@ export default function CompoundMap({
           points={compound.boundary.join(' ')} fill="#deebdd" stroke="#488264"
           strokeWidth={unit * 2} pointerEvents="none" aria-label="Walked site boundary"
         />}
+        {backgroundOverlay?.url && (
+          <image
+            href={backgroundOverlay.url}
+            x={backgroundOverlay.x}
+            y={backgroundOverlay.y}
+            width={backgroundOverlay.width}
+            height={backgroundOverlay.height}
+            opacity={backgroundOverlay.opacity}
+            preserveAspectRatio="none"
+            pointerEvents="none"
+          />
+        )}
         {showGrid && <rect width={w} height={h} fill="url(#atlas-grid)" />}
         {ordered.map((f) => {
           const type = featureTypes[f.kind],
