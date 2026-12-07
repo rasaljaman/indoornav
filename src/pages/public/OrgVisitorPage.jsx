@@ -5,7 +5,7 @@ import WalkCalibration from '../../components/map/WalkCalibration';
 import PhoneMotionCheck from '../../components/map/PhoneMotionCheck';
 import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Building2, Check, ChevronRight, DoorOpen, Layers, Map, MapPin, QrCode, Route, Search } from 'lucide-react';
 import CompoundMap from '../../components/map/CompoundMap';
 import VisitorMap from '../../components/map/VisitorMap';
@@ -299,6 +299,7 @@ function VenueView({ slug }) {
           <p>
             {data.org.name} / Visitor map{!online ? ' · Offline' : cached ? ' · Cached map' : ''}
           </p>
+          <Link className="nav-link" to={'/' + encodeURIComponent(slug) + '/admin/login'}>Org Admin Login</Link>
           <h1>{building?.name || compound?.name || data.org.name}</h1>
         </div>
         <button className="atlas-primary" onClick={() => setScanner(true)}>

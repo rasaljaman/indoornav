@@ -1,24 +1,31 @@
 import { KeyRound } from 'lucide-react';
-import { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+
+import { supabase } from '../../lib/supabase';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { signIn, isSuperAdmin, isOrgAdmin, isAuthenticated } = useAuth();
-
-  // If already logged in, redirect
-  if (isAuthenticated && !loading) {
-    if (isSuperAdmin) {
-      return <Navigate to="/super-admin" replace />;
-    }
-    if (isOrgAdmin) {
-      return <Navigate to="/admin" replace />;
-    }
-  }
+  const { orgSlug } = useParams();
+  const { signIn, isSuperAdmin, isOrgAdmin, isAuthenticated, orgId, loading: checking } = useAuth();
+  const [org, setOrg] = useState(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setMissing(false);
+    if (orgSlug) supabase.from('organizations').select('id,name,slug').eq('slug', orgSlug).maybeSingle()
+      .then(({ data }) => { if (active) { setOrg(data); setMissing(!data); } });
+    return () => { active = false; };
+  }, [orgSlug]);
+  if (orgSlug && org?.slug !== orgSlug) return <main className="auth-page">{missing ? 'Organization unavailable.' : 'Loading organization…'}</main>;
+  const allowed = orgSlug ? isOrgAdmin && orgId === org.id : isSuperAdmin;
+  if (isAuthenticated && allowed && !checking && !loading) return <Navigate to={orgSlug ? '/admin' : '/super-admin'} replace />;
+  const title = orgSlug ? org.name + ' · Org Admin Login' : 'Super Admin Login';
+  const reset = orgSlug ? '/auth/reset?org=' + encodeURIComponent(org.id) + '&slug=' + encodeURIComponent(orgSlug) : '/auth/reset?role=super_admin';
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -41,9 +48,10 @@ export default function LoginPage() {
       <section className="auth-card">
         <header>
           <span className="symbol"><KeyRound size={21} /></span>
-          <h1>Admin Login</h1>
-          <p>Sign in to manage your organization’s maps.</p>
+          <h1>{title}</h1>
+          <p>{orgSlug ? 'Use the admin email assigned to this organization.' : 'Use your platform Super Admin email.'}</p>
         </header>
+        {isAuthenticated && !allowed && !checking && !loading && <p role="status">Your current account does not have access here. Sign in with the assigned admin email.</p>}
         {error && <p role="alert">{error}</p>}
         <form onSubmit={handleSubmit}>
           <div>
@@ -83,7 +91,7 @@ export default function LoginPage() {
           </button>
         </form>
         <footer>
-          <Link to="/auth/reset">Forgot password?</Link>
+          <Link to={reset}>Forgot password?</Link>
           <p>Here to find a place? <Link to="/">Browse maps</Link></p>
         </footer>
       </section>

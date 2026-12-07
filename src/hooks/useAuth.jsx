@@ -13,43 +13,37 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        loadProfile(session.user.id);
-      } else {
-        setLoading(false);
-      }
-    });
-
-    // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
-        setUser(session?.user ?? null);
-        if (session?.user) {
-          await loadProfile(session.user.id);
-        } else {
-          setProfile(null);
-          setLoading(false);
-        }
-      }
-    );
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  async function loadProfile(authId) {
-    try {
-      const adminProfile = await getAdminProfile(authId);
-      setProfile(adminProfile);
-    } catch (err) {
-      console.error('Error loading admin profile:', err);
+    let revision = 0;
+    let timer;
+    let activeId;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const next = session?.user ?? null;
+      if (next && next.id === activeId) { setUser(next); return; }
+      activeId = next?.id;
+      const version = ++revision;
+      clearTimeout(timer);
+      setUser(next);
       setProfile(null);
-    } finally {
-      setLoading(false);
-    }
-  }
+      setLoading(Boolean(next));
+      if (!next) return;
+      // Query after the auth callback releases the session lock.
+      timer = setTimeout(async () => {
+        try {
+          const result = await getAdminProfile(next.id);
+          if (version === revision) setProfile(result);
+        } catch (error) {
+          console.error('Error loading admin profile:', error);
+        } finally {
+          if (version === revision) setLoading(false);
+        }
+      }, 0);
+    });
+    return () => {
+      revision++;
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, []);
 
   async function signIn(email, password) {
     const { data, error } = await supabase.auth.signInWithPassword({

@@ -710,3 +710,6 @@
   #walk-capture-panel[data-minimized=true] > div:first-child { margin: 0; border: 0; }
   #walk-capture-panel input, #walk-capture-panel select, .floor-inspector input:not([type=checkbox]), .floor-inspector select { font-size: 16px; }
 }
+
+.mobile-super-login { display: none; }
+@media (max-width: 640px) { .site-nav .mobile-super-login { display: inline-flex; margin-left: auto; } }

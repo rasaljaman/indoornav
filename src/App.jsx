@@ -22,6 +22,8 @@ export default function App() {
           {/* Public routes (no login required) */}
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/super-admin/login" element={<LoginPage />} />
+          <Route path="/:orgSlug/admin/login" element={<LoginPage />} />
           <Route path="/auth/reset" element={<PasswordResetPage />} />
 
           {/* Super Admin routes (protected, super_admin only) */}

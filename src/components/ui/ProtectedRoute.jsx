@@ -25,20 +25,12 @@ export default function ProtectedRoute({ requiredRole, children }) {
     );
   }
 
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
+  const login = requiredRole === 'super_admin' ? '/super-admin/login' : '/';
+  if (!isAuthenticated) return <Navigate to={login} replace />;
 
   const canManageOrganization = requiredRole === 'org_admin' && profile?.role === 'super_admin';
   if (requiredRole && profile?.role !== requiredRole && !canManageOrganization) {
-    // Redirect to appropriate dashboard based on actual role
-    if (profile?.role === 'super_admin') {
-      return <Navigate to="/super-admin" replace />;
-    }
-    if (profile?.role === 'org_admin') {
-      return <Navigate to="/admin" replace />;
-    }
-    return <Navigate to="/login" replace />;
+    return <Navigate to={login} replace />;
   }
 
   return children;
