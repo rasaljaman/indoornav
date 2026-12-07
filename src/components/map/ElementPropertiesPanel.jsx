@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CATEGORY_COLORS, CATEGORY_LABELS } from '../../lib/theme';
+import { resizeWallToMeters } from '../../lib/buildingFootprint';
 import { Trash2, X, Move, Compass, Tag, Link2, QrCode, Layers, BrickWall, DoorOpen, ArrowUpDown } from 'lucide-react';
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS);
@@ -60,6 +61,7 @@ export default function ElementPropertiesPanel({
   const [targetFloorId, setTargetFloorId] = useState('');
   const [targetNodeId, setTargetNodeId] = useState('');
   const [connectorWeight, setConnectorWeight] = useState(30);
+  const [wallAnchor, setWallAnchor] = useState('start');
 
   if (!selection || (!selection.id && (!selection.ids || selection.ids.size === 0))) {
     return null;
@@ -716,15 +718,70 @@ export default function ElementPropertiesPanel({
           </button>
         </div>
 
-        {/* Wall Length Readout */}
+        {/* Wall Length Readout & Metre Resize */}
         <div style={{ marginBottom: '16px', padding: '12px', background: 'var(--color-bg-tertiary)', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Wall Length
           </div>
-          <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-            {meterLen} <span style={{ fontSize: '0.85rem', fontWeight: 400, color: 'var(--color-text-secondary)' }}>meters</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+            <input
+              type="number"
+              min="0.2"
+              step="0.1"
+              key={`${wall.id}-${meterLen}`}
+              defaultValue={meterLen}
+              aria-label="Wall length in metres"
+              onBlur={(e) => {
+                const nextM = parseFloat(e.target.value);
+                if (onUpdateWall && nextM >= 0.2) {
+                  onUpdateWall(resizeWallToMeters(wall, nextM, pixelsPerMeter, wallAnchor));
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              style={{ ...inputStyle, flex: 1, fontWeight: 700, fontSize: '1.05rem' }}
+            />
+            <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--color-text-secondary)' }}>m</span>
           </div>
-          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+          <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
+            {[-1, -0.5, 0.5, 1].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                onClick={() => {
+                  const nextM = Math.max(0.2, parseFloat(meterLen) + delta);
+                  onUpdateWall && onUpdateWall(resizeWallToMeters(wall, nextM, pixelsPerMeter, wallAnchor));
+                }}
+                style={{ ...badgeStyle, cursor: 'pointer', flex: 1, justifyContent: 'center', padding: '6px 8px' }}
+              >
+                {delta > 0 ? `+${delta} m` : `${delta} m`}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+            {['start', 'center'].map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setWallAnchor(mode)}
+                style={{
+                  ...badgeStyle,
+                  cursor: 'pointer',
+                  flex: 1,
+                  justifyContent: 'center',
+                  background: wallAnchor === mode ? 'rgba(37, 99, 235, 0.14)' : undefined,
+                  borderColor: wallAnchor === mode ? '#2563EB' : undefined,
+                  color: wallAnchor === mode ? '#1D4ED8' : undefined,
+                }}
+              >
+                {mode === 'start' ? 'Extend end' : 'From center'}
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', marginTop: '6px' }}>
             {Math.round(pixelLen)} canvas pixels
           </div>
         </div>

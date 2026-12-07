@@ -11,6 +11,7 @@ import WalkCapturePanel from '../../components/map/WalkCapturePanel';
 import { useMapHistory } from '../../hooks/useMapHistory';
 import { validateGraph } from '../../lib/graphValidation';
 import { findMultiFloorPath, findClosestNodeToRoom } from '../../lib/pathfinding';
+import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls } from '../../lib/buildingFootprint';
 
 const INITIAL_STATE = {
   rooms: [],
@@ -48,6 +49,7 @@ function FloorEditor() {
   const [blueprintUrl, setBlueprintUrl] = useState(null);
   const [orgSlug, setOrgSlug] = useState(null);
   const [floorOrg,setFloorOrg] = useState(null);
+  const [siteContext, setSiteContext] = useState(null);
 
   // Grid & Snap state
   const [gridVisible, setGridVisible] = useState(true);
@@ -145,14 +147,34 @@ function FloorEditor() {
       const buildingNodes=bundle.nodes.filter(n=>levelIds.has(n.floor_id));
       const nodeIds=new Set(buildingNodes.map(n=>n.id));
       const ownNodes=new Set(fl.nodes.map(n=>n.id));
-      const loaded={...INITIAL_STATE,rooms:fl.rooms,nodes:fl.nodes,edges:fl.edges,walls:fl.walls,doors:fl.doors,qrPoints:bundle.qrPoints.filter(q=>ownNodes.has(q.node_id))};
+      const footprint = bundle.features.find((f) => f.kind === 'building' && f.building_id === buildingId) || null;
+      const compound = bundle.compounds.find((c) => c.id === footprint?.compound_id) || bundle.compounds[0] || null;
+      const siteFeatures = compound ? bundle.features.filter((f) => f.compound_id === compound.id) : [];
+      const ppm = fl.floor.real_width_m > 0
+        ? (fl.floor.map_width || 1920) / fl.floor.real_width_m
+        : DEFAULT_FLOOR_PPM;
+      const bounds = footprint?.points?.length ? getFootprintBounds(footprint.points) : null;
+      const origin = bounds ? { x: bounds.minX, y: bounds.minY } : { x: 0, y: 0 };
+      setSiteContext(compound || footprint ? { compound, features: siteFeatures, footprint, origin, ppm } : null);
+
+      const shouldSeedWalls =
+        fl.walls.length === 0 &&
+        fl.rooms.length === 0 &&
+        fl.nodes.length === 0 &&
+        footprint?.points?.length >= 3;
+      const seededWalls = shouldSeedWalls
+        ? footprintToPerimeterWalls(footprint.points, origin, ppm, () => crypto.randomUUID())
+        : fl.walls;
+
+      const loaded={...INITIAL_STATE,rooms:fl.rooms,nodes:fl.nodes,edges:fl.edges,walls:seededWalls,doors:fl.doors,qrPoints:bundle.qrPoints.filter(q=>ownNodes.has(q.node_id))};
       setFloorData(fl.floor);setBlueprintUrl(fl.floor.blueprint_url || null);
       setAllFloors(levels);setAllBuildingNodes(buildingNodes);
       setAllBuildingRooms(bundle.rooms.filter(r=>levelIds.has(r.floor_id)));
       setAllBuildingEdges(bundle.edges.filter(e=>nodeIds.has(e.from_node) && nodeIds.has(e.to_node)));
       setFloorConnectors(bundle.floorConnectors.filter(c=>nodeIds.has(c.node_a) && nodeIds.has(c.node_b)));
       setFloorOrg(building.org_id);setOrgSlug(org.slug);
-      resetHistory(loaded);setSavedState(loaded);
+      resetHistory(loaded);
+      setSavedState(shouldSeedWalls ? { ...loaded, walls: [] } : loaded);
     }
     load().catch(err=>{if(active)setLoadError(err.message);}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
@@ -167,7 +189,7 @@ function FloorEditor() {
   // Pixels per meter calculation
   const pixelsPerMeter = useMemo(() => {
     if (!floorData || !floorData.real_width_m || floorData.real_width_m <= 0) {
-      return 1;
+      return DEFAULT_FLOOR_PPM;
     }
     const mapW = floorData.map_width || 1920;
     return mapW / floorData.real_width_m;
@@ -1013,6 +1035,7 @@ function FloorEditor() {
         doors={doors}
         layers={layers}
         pixelsPerMeter={pixelsPerMeter}
+        siteContext={siteContext}
         selection={selection}
         onSelect={handleSelect}
         onRoomsChange={handleRoomsChange}

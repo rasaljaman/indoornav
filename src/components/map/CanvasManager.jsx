@@ -1,5 +1,7 @@
 import { useCanvasTouch } from './useCanvasTouch';
 import { CATEGORY_LABELS, CATEGORY_COLORS } from '../../lib/theme';
+import { sitePointToFloor } from '../../lib/buildingFootprint';
+import { featureTypes } from '../../lib/compound';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Stage, Layer, Image as KonvaImage, Line, Circle, Group, Text, Shape, Arc, Rect } from 'react-konva';
 import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Check, Undo2, X, Trash2 } from 'lucide-react';
@@ -174,6 +176,7 @@ export default function CanvasManager({
   doors = [],
   layers = { walls: true, rooms: true, graph: true, blueprint: true },
   pixelsPerMeter = 1,
+  siteContext = null,
   selection = { type: null, id: null, ids: new Set() },
   onSelect,
   onRoomsChange,
@@ -475,6 +478,19 @@ export default function CanvasManager({
       allY.push(n.y);
     });
 
+    walls.forEach((w) => {
+      allX.push(w.x1, w.x2);
+      allY.push(w.y1, w.y2);
+    });
+
+    if (siteContext?.footprint?.points?.length) {
+      for (const pt of siteContext.footprint.points) {
+        const [fx, fy] = sitePointToFloor(pt, siteContext.origin, siteContext.ppm);
+        allX.push(fx);
+        allY.push(fy);
+      }
+    }
+
     if (image) {
       allX.push(0, image.width);
       allY.push(0, image.height);
@@ -497,7 +513,7 @@ export default function CanvasManager({
 
     const fitScaleX = (dimensions.width - padding * 2) / contentW;
     const fitScaleY = (dimensions.height - padding * 2) / contentH;
-    const fitScale = Math.min(Math.max(Math.min(fitScaleX, fitScaleY), 0.2), 3);
+    const fitScale = Math.min(Math.max(Math.min(fitScaleX, fitScaleY), 0.05), 3);
 
     const contentCenterX = (minX + maxX) / 2;
     const contentCenterY = (minY + maxY) / 2;
@@ -507,7 +523,16 @@ export default function CanvasManager({
       x: dimensions.width / 2 - contentCenterX * fitScale,
       y: dimensions.height / 2 - contentCenterY * fitScale,
     });
-  }, [rooms, nodes, image, dimensions]);
+  }, [rooms, nodes, walls, siteContext, image, dimensions]);
+
+  const didAutoFitRef = useRef(false);
+  useEffect(() => {
+    if (didAutoFitRef.current || !dimensions.width || !dimensions.height) return;
+    if (walls.length > 0 || rooms.length > 0 || nodes.length > 0 || siteContext?.footprint?.points?.length >= 3) {
+      didAutoFitRef.current = true;
+      handleFitToScreen();
+    }
+  }, [dimensions.width, dimensions.height, walls.length, rooms.length, nodes.length, siteContext, handleFitToScreen]);
 
   // Stage mouse events
   const handleMouseDown = (e) => {
@@ -1485,6 +1510,100 @@ export default function CanvasManager({
         {/* 1. GRID LAYER */}
         <Layer>{renderGrid}</Layer>
 
+        {/* 1B. OUTSIDE SITE CONTEXT & BUILDING FOOTPRINT HIGHLIGHT */}
+        {siteContext && (
+          <Layer listening={false}>
+            {(() => {
+              const { compound, features = [], footprint, origin, ppm } = siteContext;
+              const toPts = (pts) => pts.flatMap((p) => sitePointToFloor(p, origin, ppm));
+              const siteBoundary = compound?.boundary?.length >= 3
+                ? compound.boundary
+                : compound
+                  ? [[0, 0], [compound.width_m, 0], [compound.width_m, compound.height_m], [0, compound.height_m]]
+                  : null;
+              return (
+                <>
+                  {siteBoundary && (
+                    <Line
+                      points={toPts(siteBoundary)}
+                      closed
+                      fill="rgba(222, 235, 221, 0.28)"
+                      stroke="#64748B"
+                      strokeWidth={2 / scale}
+                      dash={[10 / scale, 6 / scale]}
+                      opacity={0.7}
+                    />
+                  )}
+                  {features
+                    .filter((f) => f.id !== footprint?.id && f.points?.length)
+                    .map((f) => {
+                      const ft = featureTypes[f.kind];
+                      const color = ft?.color || '#94A3B8';
+                      if (ft?.shape === 'point') {
+                        const [px, py] = sitePointToFloor(f.points[0], origin, ppm);
+                        return (
+                          <Group key={f.id} opacity={0.55}>
+                            <Circle x={px} y={py} radius={6 / scale} fill={color} stroke="#FFFFFF" strokeWidth={1.5 / scale} />
+                            {f.name && (
+                              <Text
+                                x={px}
+                                y={py + 9 / scale}
+                                text={f.name}
+                                fontSize={11 / scale}
+                                fill="#475569"
+                                fontFamily="Inter, sans-serif"
+                              />
+                            )}
+                          </Group>
+                        );
+                      }
+                      const flat = toPts(f.points);
+                      const isArea = ft?.shape === 'area';
+                      const cx = f.points.reduce((s, p) => s + p[0], 0) / f.points.length;
+                      const cy = f.points.reduce((s, p) => s + p[1], 0) / f.points.length;
+                      const [lx, ly] = sitePointToFloor([cx, cy], origin, ppm);
+                      return (
+                        <Group key={f.id} opacity={0.48}>
+                          <Line
+                            points={flat}
+                            closed={isArea}
+                            fill={isArea ? color : undefined}
+                            stroke={isArea ? '#475569' : color}
+                            strokeWidth={(isArea ? 1.5 : 4) / scale}
+                            lineCap="round"
+                            lineJoin="round"
+                          />
+                          {f.name && (
+                            <Text
+                              x={lx}
+                              y={ly}
+                              text={f.name}
+                              fontSize={12 / scale}
+                              fill="#334155"
+                              fontFamily="Inter, sans-serif"
+                              fontStyle="600"
+                            />
+                          )}
+                        </Group>
+                      );
+                    })}
+                  {footprint?.points?.length >= 3 && (
+                    <Line
+                      points={toPts(footprint.points)}
+                      closed
+                      fill="rgba(255, 255, 255, 0.76)"
+                      stroke="#2563EB"
+                      strokeWidth={3 / scale}
+                      dash={[10 / scale, 6 / scale]}
+                      opacity={0.85}
+                    />
+                  )}
+                </>
+              );
+            })()}
+          </Layer>
+        )}
+
         {/* 2. BLUEPRINT BACKGROUND LAYER */}
         {layers.blueprint !== false && (
           <Layer>
@@ -1701,6 +1820,20 @@ export default function CanvasManager({
                       hitStrokeWidth={Math.max(16, thickness + 10 / scale)}
                     />
                   ))}
+
+                  {/* Metre length badge on selected wall */}
+                  {isSelected && pixelsPerMeter > 0 && (
+                    <Text
+                      x={(wall.x1 + wall.x2) / 2}
+                      y={(wall.y1 + wall.y2) / 2 - 14 / scale}
+                      text={`${(Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) / pixelsPerMeter).toFixed(1)} m`}
+                      fontSize={12 / scale}
+                      fontStyle="700"
+                      fill="#1D4ED8"
+                      fontFamily="Inter, sans-serif"
+                      listening={false}
+                    />
+                  )}
 
                   {/* Endpoint drag handles when single-selected */}
                   {isSelected && (!selection.ids || selection.ids.size <= 1) && currentTool === 'select' && (
