@@ -86,10 +86,19 @@ export default function CompoundMeasurement({ busy }) {
 
   function handleTraceSvgClick(e) {
     if (!traceSvgRef.current || !traceImg) return;
-    const rect = traceSvgRef.current.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = ((e.clientX - rect.left) / rect.width) * traceImg.width;
-    const y = ((e.clientY - rect.top) / rect.height) * traceImg.height;
+    const ctm = traceSvgRef.current.getScreenCTM();
+    let x, y;
+    if (ctm) {
+      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      x = pt.x;
+      y = pt.y;
+    } else {
+      const rect = traceSvgRef.current.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      x = ((e.clientX - rect.left) / rect.width) * traceImg.width;
+      y = ((e.clientY - rect.top) / rect.height) * traceImg.height;
+    }
+    if (x < 0 || x > traceImg.width || y < 0 || y > traceImg.height) return;
     setError('');
     if (traceStage === 'scale') {
       setScalePts((prev) => (prev.length >= 2 ? [{ x, y }] : [...prev, { x, y }]));
