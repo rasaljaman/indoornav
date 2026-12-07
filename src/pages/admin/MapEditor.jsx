@@ -11,7 +11,7 @@ import WalkCapturePanel from '../../components/map/WalkCapturePanel';
 import { useMapHistory } from '../../hooks/useMapHistory';
 import { validateGraph } from '../../lib/graphValidation';
 import { findMultiFloorPath, findClosestNodeToRoom } from '../../lib/pathfinding';
-import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls } from '../../lib/buildingFootprint';
+import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls, findFloorBelow, seedVerticalShafts } from '../../lib/buildingFootprint';
 
 const INITIAL_STATE = {
   rooms: [],
@@ -50,6 +50,7 @@ function FloorEditor() {
   const [orgSlug, setOrgSlug] = useState(null);
   const [floorOrg,setFloorOrg] = useState(null);
   const [siteContext, setSiteContext] = useState(null);
+  const [belowFloorData, setBelowFloorData] = useState(null);
 
   // Grid & Snap state
   const [gridVisible, setGridVisible] = useState(true);
@@ -62,6 +63,7 @@ function FloorEditor() {
     rooms: true,
     graph: true,
     blueprint: true,
+    belowFloor: true,
   });
 
   // Door Corridor Node suggestion prompt state: { doorId, x, y }
@@ -157,16 +159,32 @@ function FloorEditor() {
       const origin = bounds ? { x: bounds.minX, y: bounds.minY } : { x: 0, y: 0 };
       setSiteContext(compound || footprint ? { compound, features: siteFeatures, footprint, origin, ppm } : null);
 
-      const shouldSeedWalls =
+      const belowFloor = findFloorBelow(levels, fl.floor);
+      const belowFl = belowFloor ? getFloorDataFromOrgData(bundle, belowFloor.id) : null;
+      setBelowFloorData(belowFl ? { floor: belowFloor, walls: belowFl.walls, rooms: belowFl.rooms } : null);
+
+      const isBrandNewFloor =
         fl.walls.length === 0 &&
         fl.rooms.length === 0 &&
-        fl.nodes.length === 0 &&
-        footprint?.points?.length >= 3;
-      const seededWalls = shouldSeedWalls
-        ? footprintToPerimeterWalls(footprint.points, origin, ppm, () => crypto.randomUUID())
-        : fl.walls;
+        fl.nodes.length === 0;
+      const seededWalls =
+        isBrandNewFloor && footprint?.points?.length >= 3
+          ? footprintToPerimeterWalls(footprint.points, origin, ppm, () => crypto.randomUUID())
+          : fl.walls;
+      const seededShafts =
+        isBrandNewFloor && belowFl
+          ? seedVerticalShafts(belowFl, () => crypto.randomUUID())
+          : { rooms: [], nodes: [] };
 
-      const loaded={...INITIAL_STATE,rooms:fl.rooms,nodes:fl.nodes,edges:fl.edges,walls:seededWalls,doors:fl.doors,qrPoints:bundle.qrPoints.filter(q=>ownNodes.has(q.node_id))};
+      const loaded={
+        ...INITIAL_STATE,
+        rooms: isBrandNewFloor && seededShafts.rooms.length ? seededShafts.rooms : fl.rooms,
+        nodes: isBrandNewFloor && seededShafts.nodes.length ? seededShafts.nodes : fl.nodes,
+        edges:fl.edges,
+        walls:seededWalls,
+        doors:fl.doors,
+        qrPoints:bundle.qrPoints.filter(q=>ownNodes.has(q.node_id))
+      };
       setFloorData(fl.floor);setBlueprintUrl(fl.floor.blueprint_url || null);
       setAllFloors(levels);setAllBuildingNodes(buildingNodes);
       setAllBuildingRooms(bundle.rooms.filter(r=>levelIds.has(r.floor_id)));
@@ -174,7 +192,7 @@ function FloorEditor() {
       setFloorConnectors(bundle.floorConnectors.filter(c=>nodeIds.has(c.node_a) && nodeIds.has(c.node_b)));
       setFloorOrg(building.org_id);setOrgSlug(org.slug);
       resetHistory(loaded);
-      setSavedState(shouldSeedWalls ? { ...loaded, walls: [] } : loaded);
+      setSavedState(isBrandNewFloor ? { ...loaded, rooms: fl.rooms, nodes: fl.nodes, walls: fl.walls } : loaded);
     }
     load().catch(err=>{if(active)setLoadError(err.message);}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
@@ -945,6 +963,18 @@ function FloorEditor() {
             )}
           </div>
 
+          {/* Floor Below Underlay Toggle */}
+          {belowFloorData && (
+            <label className="text-xs px-3 py-1.5 rounded-xl font-medium border bg-slate-50 hover:bg-slate-100 border-border text-text-secondary flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={layers.belowFloor !== false}
+                onChange={() => setLayers((prev) => ({ ...prev, belowFloor: prev.belowFloor === false }))}
+              />
+              <span>Show {belowFloorData.floor.name} shade</span>
+            </label>
+          )}
+
           {/* Multi-Floor Route Simulation Button */}
           <button
             id="simulate-route-btn"
@@ -1036,6 +1066,7 @@ function FloorEditor() {
         layers={layers}
         pixelsPerMeter={pixelsPerMeter}
         siteContext={siteContext}
+        belowFloorData={layers.belowFloor !== false ? belowFloorData : null}
         selection={selection}
         onSelect={handleSelect}
         onRoomsChange={handleRoomsChange}

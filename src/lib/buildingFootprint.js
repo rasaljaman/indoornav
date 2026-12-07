@@ -80,3 +80,38 @@ export function resizeWallToMeters(wall, targetMeters, ppm, anchor = 'start') {
     y2: Math.round((wall.y1 + uy * targetPx) * 10) / 10,
   };
 }
+
+export function findFloorBelow(levels = [], currentFloor) {
+  if (!currentFloor) return null;
+  const lower = levels
+    .filter((f) => f.id !== currentFloor.id && Number(f.level) < Number(currentFloor.level))
+    .sort((a, b) => Number(b.level) - Number(a.level));
+  return lower[0] || null;
+}
+
+const SHAFT_ROOM_CATEGORIES = new Set(['stairs', 'lift']);
+const SHAFT_NODE_TYPES = new Set(['stairs', 'lift', 'elevator']);
+
+export function seedVerticalShafts(belowFloorData, createId) {
+  if (!belowFloorData) return { rooms: [], nodes: [] };
+  const rooms = (belowFloorData.rooms || [])
+    .filter((r) => SHAFT_ROOM_CATEGORIES.has(r.category))
+    .map((r) => ({
+      id: createId(),
+      name: r.name,
+      category: r.category,
+      shape_data: [...(r.shape_data || [])],
+      color: r.color || null,
+      access_node_id: null,
+    }));
+  const nodes = (belowFloorData.nodes || [])
+    .filter((n) => SHAFT_NODE_TYPES.has(n.type))
+    .map((n) => ({
+      id: createId(),
+      x: n.x,
+      y: n.y,
+      type: n.type,
+      label: n.label || null,
+    }));
+  return { rooms, nodes };
+}

@@ -178,6 +178,7 @@ export default function CanvasManager({
   layers = { walls: true, rooms: true, graph: true, blueprint: true },
   pixelsPerMeter = 1,
   siteContext = null,
+  belowFloorData = null,
   selection = { type: null, id: null, ids: new Set() },
   onSelect,
   onRoomsChange,
@@ -1611,6 +1612,49 @@ export default function CanvasManager({
                 </>
               );
             })()}
+          </Layer>
+        )}
+
+        {/* 1C. SHADED UNDERLAY OF FLOOR BELOW (NON-EDITABLE GUIDE) */}
+        {belowFloorData && (
+          <Layer listening={false} opacity={0.26}>
+            {(belowFloorData.rooms || []).map((room) => {
+              const pts = room.shape_data;
+              if (!pts || pts.length < 6) return null;
+              const center = getPolygonCenter(pts);
+              return (
+                <Group key={`underlay-room-${room.id}`}>
+                  <Line
+                    points={pts}
+                    fill={room.color || '#CBD5E1'}
+                    stroke="#64748B"
+                    strokeWidth={1.5 / scale}
+                    dash={[6 / scale, 4 / scale]}
+                    closed
+                  />
+                  {center && room.name && (
+                    <Text
+                      x={center.x}
+                      y={center.y}
+                      text={room.name}
+                      fontSize={12 / scale}
+                      fill="#334155"
+                      fontFamily="Inter, sans-serif"
+                    />
+                  )}
+                </Group>
+              );
+            })}
+            {(belowFloorData.walls || []).map((wall) => (
+              <Line
+                key={`underlay-wall-${wall.id}`}
+                points={[wall.x1, wall.y1, wall.x2, wall.y2]}
+                stroke="#475569"
+                strokeWidth={wall.thickness || 12}
+                lineCap="round"
+                dash={[8 / scale, 4 / scale]}
+              />
+            ))}
           </Layer>
         )}
 
