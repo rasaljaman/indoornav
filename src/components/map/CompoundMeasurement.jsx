@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Footprints } from 'lucide-react';
+import { Footprints, Image as ImageIcon, Undo2, Ruler } from 'lucide-react';
 import { PositionTracker } from '../../lib/positioning';
 import { GpsPdrFusion } from '../../lib/gpsFusion';
-import { measureBoundary } from '../../lib/compoundBoundary';
+import { measureBoundary, computeTracedBoundary } from '../../lib/compoundBoundary';
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import { useWalkingScreen } from '../../lib/useWalkingScreen';
 
@@ -23,6 +23,15 @@ export default function CompoundMeasurement({ busy }) {
   const geoWatch = useRef(null);
   const bearingListener = useRef(null);
   const [starting, setStarting] = useState(false);
+
+  // Trace from map/image state
+  const [traceImg, setTraceImg] = useState(null); // { url, width, height }
+  const [traceStage, setTraceStage] = useState('scale'); // 'scale' | 'corners'
+  const [scalePts, setScalePts] = useState([]);
+  const [scaleMeters, setScaleMeters] = useState('100');
+  const [traceCorners, setTraceCorners] = useState([]);
+  const traceSvgRef = useRef(null);
+
   useWalkingScreen(mode === 'walking' && reading?.status !== 'paused');
 
   function stopSensors() {
@@ -38,7 +47,10 @@ export default function CompoundMeasurement({ busy }) {
     }
   }
 
-  useEffect(() => () => stopSensors(), []);
+  useEffect(() => () => {
+    stopSensors();
+    if (traceImg?.url) URL.revokeObjectURL(traceImg.url);
+  }, []);
 
   function reset(next) {
     stopSensors();
@@ -50,7 +62,59 @@ export default function CompoundMeasurement({ busy }) {
     setGpsInfo({ fixes: 0, accuracy: null, error: '' });
     setResult(null);
     setError('');
+    setScalePts([]);
+    setTraceCorners([]);
+    setTraceStage('scale');
     setMode(next);
+  }
+
+  function handleTraceImageChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (traceImg?.url) URL.revokeObjectURL(traceImg.url);
+    const url = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      setTraceImg({ url, width: img.naturalWidth || 1000, height: img.naturalHeight || 800 });
+      setScalePts([]);
+      setTraceCorners([]);
+      setTraceStage('scale');
+      setError('');
+    };
+    img.src = url;
+  }
+
+  function handleTraceSvgClick(e) {
+    if (!traceSvgRef.current || !traceImg) return;
+    const rect = traceSvgRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = ((e.clientX - rect.left) / rect.width) * traceImg.width;
+    const y = ((e.clientY - rect.top) / rect.height) * traceImg.height;
+    setError('');
+    if (traceStage === 'scale') {
+      setScalePts((prev) => (prev.length >= 2 ? [{ x, y }] : [...prev, { x, y }]));
+    } else {
+      setTraceCorners((prev) => [...prev, { x, y }]);
+    }
+  }
+
+  const scalePixelDist =
+    scalePts.length === 2
+      ? Math.hypot(scalePts[1].x - scalePts[0].x, scalePts[1].y - scalePts[0].y)
+      : 0;
+  const parsedScaleMeters = parseFloat(scaleMeters);
+  const tracePpm =
+    scalePixelDist > 1 && parsedScaleMeters > 0 ? scalePixelDist / parsedScaleMeters : 0;
+
+  function finishTrace() {
+    try {
+      const boundary = computeTracedBoundary(traceCorners, tracePpm);
+      setError('');
+      setResult(boundary);
+      setMode('review');
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function start() {
@@ -136,7 +200,10 @@ export default function CompoundMeasurement({ busy }) {
         <label>Width (m)<input type="number" name="width" min="10" max="20000" defaultValue="200" required /></label>
         <label>Depth (m)<input type="number" name="height" min="10" max="20000" defaultValue="150" required /></label>
       </div>
-      <button type="button" onClick={() => reset('setup')}><Footprints size={17}/> Walk to measure</button>
+      <div className="atlas-inline">
+        <button type="button" onClick={() => reset('setup')}><Footprints size={17}/> Walk to measure</button>
+        <button type="button" onClick={() => reset('trace')}><ImageIcon size={17}/> Trace from map image</button>
+      </div>
     </> : <>
       {mode === 'setup' && <>
         <p>Stand at the first corner. Point the top of your phone along the first side. This direction will be up on your map.</p>
@@ -228,6 +295,131 @@ export default function CompoundMeasurement({ busy }) {
           {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
         </>;
       })()}
+      {mode === 'trace' && <>
+        <p>Upload a Google Maps screenshot or site plan, calibrate one known distance, then tap each corner of your site in order.</p>
+        <label>
+          Reference map image
+          <input type="file" accept="image/*" onChange={handleTraceImageChange} />
+        </label>
+        {traceImg && (
+          <>
+            <div className="atlas-inline" style={{ alignItems: 'flex-end' }}>
+              <label>
+                Known distance (m)
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={scaleMeters}
+                  onChange={(e) => setScaleMeters(e.target.value)}
+                />
+              </label>
+              {traceStage === 'scale' ? (
+                <button
+                  type="button"
+                  className="atlas-primary"
+                  disabled={!(tracePpm > 0)}
+                  onClick={() => { setTraceStage('corners'); setError(''); }}
+                >
+                  <Ruler size={15} /> {tracePpm > 0 ? 'Set scale & trace corners' : 'Tap 2 scale points on image'}
+                </button>
+              ) : (
+                <button type="button" onClick={() => setTraceStage('scale')}>
+                  <Ruler size={15} /> Redo scale
+                </button>
+              )}
+            </div>
+            <p role="status" style={{ fontSize: '0.84rem' }}>
+              {traceStage === 'scale'
+                ? `Step 1: Tap 2 points on the image that are ${scaleMeters || '?'} m apart (${scalePts.length}/2 selected).`
+                : `Step 2: Tap each corner of the site boundary in order (${traceCorners.length} corners marked).`}
+            </p>
+            <svg
+              ref={traceSvgRef}
+              onClick={handleTraceSvgClick}
+              viewBox={`0 0 ${traceImg.width} ${traceImg.height}`}
+              style={{
+                width: '100%',
+                height: 'auto',
+                maxHeight: '420px',
+                borderRadius: '10px',
+                border: '1px solid #cbd5e1',
+                cursor: 'crosshair',
+                touchAction: 'manipulation',
+                background: '#f8fafc',
+              }}
+            >
+              <image href={traceImg.url} x="0" y="0" width={traceImg.width} height={traceImg.height} />
+              {scalePts.length === 2 && (
+                <line
+                  x1={scalePts[0].x}
+                  y1={scalePts[0].y}
+                  x2={scalePts[1].x}
+                  y2={scalePts[1].y}
+                  stroke="#f59e0b"
+                  strokeWidth="3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {scalePts.map((p, i) => (
+                <circle key={`sc-${i}`} cx={p.x} cy={p.y} r={Math.max(4, traceImg.width * 0.007)} fill="#f59e0b" stroke="#fff" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              ))}
+              {traceCorners.length >= 2 && (
+                <polyline
+                  points={traceCorners.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke="#16a34a"
+                  strokeWidth="3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {traceCorners.length >= 3 && (
+                <line
+                  x1={traceCorners.at(-1).x}
+                  y1={traceCorners.at(-1).y}
+                  x2={traceCorners[0].x}
+                  y2={traceCorners[0].y}
+                  stroke="#16a34a"
+                  strokeWidth="2"
+                  strokeDasharray="6 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {traceCorners.map((p, i) => (
+                <circle
+                  key={`tc-${i}`}
+                  cx={p.x}
+                  cy={p.y}
+                  r={Math.max(4.5, traceImg.width * 0.008)}
+                  fill={i === 0 ? '#15803d' : '#2563eb'}
+                  stroke="#fff"
+                  strokeWidth="2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+            </svg>
+            {traceStage === 'corners' && (
+              <div className="atlas-inline">
+                <button
+                  type="button"
+                  disabled={!traceCorners.length}
+                  onClick={() => setTraceCorners((prev) => prev.slice(0, -1))}
+                >
+                  <Undo2 size={15} /> Undo corner
+                </button>
+                <button
+                  type="button"
+                  className="atlas-primary"
+                  disabled={traceCorners.length < 3}
+                  onClick={finishTrace}
+                >
+                  Finish boundary ({traceCorners.length})
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </>}
       {mode === 'review' && result && <>
         <strong>Estimated boundary · {metres(result.perimeter)}</strong>
         <svg aria-label="Measured site outline" role="img" viewBox={[-1,-1,result.width+2,result.depth+2].join(' ')}>

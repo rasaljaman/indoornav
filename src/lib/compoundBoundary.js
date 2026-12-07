@@ -38,3 +38,55 @@ export function measureBoundary(corners, end) {
   return { points: vertices.map(p=>[p.x-left,p.y-top]), width, depth, sides,
     perimeter: sides.reduce((a,b)=>a+b,0), area: Math.abs(twiceArea)/2 };
 }
+
+/**
+ * Convert traced image-pixel corners + calibrated pixels-per-metre into a normalized
+ * site boundary polygon in metres (matching `measureBoundary` output).
+ */
+export function computeTracedBoundary(pixelCorners, pixelsPerMeter) {
+  if (!Array.isArray(pixelCorners) || pixelCorners.length < 3) {
+    throw Error('Mark at least three corners around the site boundary.');
+  }
+  if (!(pixelsPerMeter > 0)) {
+    throw Error('Calibrate the scale using two points and a real-world distance in metres.');
+  }
+  const vertices = pixelCorners.map((p) => ({
+    x: p.x / pixelsPerMeter,
+    y: p.y / pixelsPerMeter,
+  }));
+  const sides = vertices.map((a, i) => distance(a, vertices[(i + 1) % vertices.length]));
+  let twiceArea = 0;
+  for (const [i, a] of vertices.entries()) {
+    const b = vertices[(i + 1) % vertices.length];
+    twiceArea += a.x * b.y - b.x * a.y;
+    for (let j = i + 2; j < vertices.length; j++) {
+      if (i === 0 && j === vertices.length - 1) continue;
+      if (intersect(a, b, vertices[j], vertices[(j + 1) % vertices.length])) {
+        throw Error('Two sides cross. Trace the corners in order around the outside.');
+      }
+    }
+  }
+  if (Math.abs(twiceArea) < 0.5 || Math.min(...sides) < 0.25) {
+    throw Error('The traced corners do not enclose a clear area.');
+  }
+  const xs = vertices.map((p) => p.x);
+  const ys = vertices.map((p) => p.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const width = Math.max(...xs) - left;
+  const depth = Math.max(...ys) - top;
+  if (Math.max(width, depth) > 20000) {
+    throw Error('The site exceeds the 20,000 m map limit.');
+  }
+  return {
+    points: vertices.map((p) => [
+      Math.round((p.x - left) * 10) / 10,
+      Math.round((p.y - top) * 10) / 10,
+    ]),
+    width,
+    depth,
+    sides,
+    perimeter: sides.reduce((a, b) => a + b, 0),
+    area: Math.abs(twiceArea) / 2,
+  };
+}

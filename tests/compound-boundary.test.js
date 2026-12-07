@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { measureBoundary } from '../src/lib/compoundBoundary.js';
+import { measureBoundary, computeTracedBoundary } from '../src/lib/compoundBoundary.js';
 
 const points = rows => rows.map(([x,y,metres]) => ({x,y,metres}));
 test('a closed walking loop yields straight sides after correcting accumulated drift', () => {
@@ -16,4 +16,16 @@ test('rejects missing closing leg, large drift, and crossed outlines', () => {
   assert.throws(()=>measureBoundary(corners,corners.at(-1)),/final side/);
   assert.throws(()=>measureBoundary(corners,{x:10,y:10,metres:40}),/too far/);
   assert.throws(()=>measureBoundary(corners,{x:0,y:0,metres:40}),/cross/);
+});
+
+test('computeTracedBoundary converts pixel corners and scale into normalized metre polygon', () => {
+  const res = computeTracedBoundary(
+    [{ x: 100, y: 50 }, { x: 300, y: 50 }, { x: 300, y: 200 }, { x: 100, y: 200 }],
+    2,
+  );
+  assert.equal(res.width, 100);
+  assert.equal(res.depth, 75);
+  assert.equal(res.perimeter, 350);
+  assert.equal(res.area, 7500);
+  assert.deepEqual(res.points, [[0, 0], [100, 0], [100, 75], [0, 75]]);
 });
