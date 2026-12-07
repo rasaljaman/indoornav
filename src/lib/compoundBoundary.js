@@ -90,3 +90,26 @@ export function computeTracedBoundary(pixelCorners, pixelsPerMeter) {
     area: Math.abs(twiceArea) / 2,
   };
 }
+
+/**
+ * Uniformly scale and center an existing boundary polygon so it fits
+ * `targetWidth × targetHeight` metres without distorting its shape.
+ */
+export function fitBoundaryToSite(boundary = [], targetWidth, targetHeight) {
+  if (!Array.isArray(boundary) || boundary.length < 3) return boundary;
+  if (!(targetWidth > 0) || !(targetHeight > 0)) return boundary;
+  const xs = boundary.map((p) => p[0]);
+  const ys = boundary.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const bw = Math.max(...xs) - minX;
+  const bh = Math.max(...ys) - minY;
+  if (!(bw > 0) || !(bh > 0)) return boundary;
+  const scale = Math.min(targetWidth / bw, targetHeight / bh);
+  const offsetX = (targetWidth - bw * scale) / 2;
+  const offsetY = (targetHeight - bh * scale) / 2;
+  return boundary.map(([x, y]) => [
+    Math.round(((x - minX) * scale + offsetX) * 10) / 10,
+    Math.round(((y - minY) * scale + offsetY) * 10) / 10,
+  ]);
+}

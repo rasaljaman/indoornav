@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { measureBoundary, computeTracedBoundary } from '../src/lib/compoundBoundary.js';
+import { measureBoundary, computeTracedBoundary, fitBoundaryToSite } from '../src/lib/compoundBoundary.js';
 
 const points = rows => rows.map(([x,y,metres]) => ({x,y,metres}));
 test('a closed walking loop yields straight sides after correcting accumulated drift', () => {
@@ -28,4 +28,9 @@ test('computeTracedBoundary converts pixel corners and scale into normalized met
   assert.equal(res.perimeter, 350);
   assert.equal(res.area, 7500);
   assert.deepEqual(res.points, [[0, 0], [100, 0], [100, 75], [0, 75]]);
+});
+
+test('fitBoundaryToSite scales and centers boundary polygon to site metres without distortion', () => {
+  const scaled = fitBoundaryToSite([[0, 0], [100, 0], [100, 50], [0, 50]], 200, 150);
+  assert.deepEqual(scaled, [[0, 25], [200, 25], [200, 125], [0, 125]]);
 });

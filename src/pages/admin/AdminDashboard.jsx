@@ -1,7 +1,8 @@
 import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Maximize2, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
+import { fitBoundaryToSite } from '../../lib/compoundBoundary';
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase } from '../../lib/offlineCache';
@@ -92,13 +93,29 @@ export default function AdminDashboard() {
       return;
     }
     run(async () => {
+      const patch = { name, width_m, height_m };
+      if (compound.boundary?.length >= 3 && (width_m !== compound.width_m || height_m !== compound.height_m)) {
+        patch.boundary = fitBoundaryToSite(compound.boundary, width_m, height_m);
+      }
       await supabase
         .from('compounds')
-        .update({ name, width_m, height_m })
+        .update(patch)
         .eq('id', compound.id)
         .throwOnError();
       await refresh();
       setEditingSite(false);
+    });
+  }
+  function fitCurrentBoundary() {
+    if (!compound?.boundary?.length || busy) return;
+    run(async () => {
+      const scaled = fitBoundaryToSite(compound.boundary, compound.width_m, compound.height_m);
+      await supabase
+        .from('compounds')
+        .update({ boundary: scaled })
+        .eq('id', compound.id)
+        .throwOnError();
+      await refresh();
     });
   }
   function addFloor(event) {
@@ -287,6 +304,11 @@ export default function AdminDashboard() {
                 <button type="submit" className="atlas-primary" disabled={busy}>
                   Save site
                 </button>
+                {compound.boundary?.length >= 3 && (
+                  <button type="button" onClick={fitCurrentBoundary} disabled={busy}>
+                    <Maximize2 size={15} /> Fit boundary to {compound.width_m} × {compound.height_m} m
+                  </button>
+                )}
                 <button type="button" onClick={() => setEditingSite(false)} disabled={busy}>
                   Cancel
                 </button>
