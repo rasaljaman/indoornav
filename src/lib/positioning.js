@@ -324,7 +324,24 @@ export class PositionTracker {
     if (this.orientationSource && this.orientationSource !== source) return;
     if (Number.isFinite(event.beta)) this.pitch = event.beta;
     if (Number.isFinite(event.gamma)) this.roll = event.gamma;
-    const angle = Number.isFinite(event.alpha) ? -event.alpha : event.webkitCompassHeading;
+    let angle = Number.isFinite(event.alpha) ? -event.alpha : event.webkitCompassHeading;
+    if (
+      Number.isFinite(event.alpha) &&
+      Number.isFinite(event.beta) &&
+      Number.isFinite(event.gamma) &&
+      (Math.abs(event.beta) > 1 || Math.abs(event.gamma) > 1)
+    ) {
+      // Tilt-compensated compass/yaw: project the phone's forward axis onto the horizontal plane.
+      const a = radians(event.alpha), b = radians(event.beta), g = radians(event.gamma);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const cb = Math.cos(b), sb = Math.sin(b);
+      const cg = Math.cos(g), sg = Math.sin(g);
+      // Use back-of-phone (-Z) when upright (|beta| > 45°), otherwise top-of-phone (+Y).
+      const upright = Math.abs(event.beta) > 45;
+      const vx = upright ? -(ca * sg + sa * sb * cg) : -sa * cb;
+      const vy = upright ? -sa * sg + ca * sb * cg : ca * cb;
+      if (Math.hypot(vx, vy) > 0.1) angle = degrees(Math.atan2(vx, vy));
+    }
     if (!Number.isFinite(angle)) return;
     const reading = wrap(angle);
     if (this.sensorOrigin === null) {

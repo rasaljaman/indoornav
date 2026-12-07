@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Footprints } from 'lucide-react';
 import { PositionTracker } from '../../lib/positioning';
+import { GpsPdrFusion } from '../../lib/gpsFusion';
 import { measureBoundary } from '../../lib/compoundBoundary';
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import { useWalkingScreen } from '../../lib/useWalkingScreen';
@@ -12,54 +13,123 @@ export default function CompoundMeasurement({ busy }) {
   const [mode, setMode] = useState('manual');
   const [corners, setCorners] = useState([origin]);
   const [reading, setReading] = useState(null);
+  const [fused, setFused] = useState(null);
+  const [gpsInfo, setGpsInfo] = useState({ fixes: 0, accuracy: null, error: '' });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
+  const fusionRef = useRef(new GpsPdrFusion());
+  const geoWatch = useRef(null);
+  const bearingListener = useRef(null);
   const [starting, setStarting] = useState(false);
   useWalkingScreen(mode === 'walking' && reading?.status !== 'paused');
-  useEffect(() => () => { tracker.current?.stop(); tracker.current = null; }, []);
 
-  function reset(next) {
+  function stopSensors() {
     tracker.current?.stop();
     tracker.current = null;
+    if (geoWatch.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatch.current);
+      geoWatch.current = null;
+    }
+    if (bearingListener.current && typeof window !== 'undefined') {
+      window.removeEventListener('deviceorientationabsolute', bearingListener.current);
+      bearingListener.current = null;
+    }
+  }
+
+  useEffect(() => () => stopSensors(), []);
+
+  function reset(next) {
+    stopSensors();
+    fusionRef.current.reset(0);
     setStarting(false);
     setCorners([origin]);
     setReading(null);
+    setFused(null);
+    setGpsInfo({ fixes: 0, accuracy: null, error: '' });
     setResult(null);
     setError('');
     setMode(next);
   }
+
   async function start() {
     const walk = new PositionTracker({ pixelsPerMeter: 1, stepLengthMeters: stride });
     tracker.current = walk;
+    fusionRef.current.reset(0);
     setStarting(true);
     setError('');
     try {
       const permission = await PositionTracker.requestPermission();
       if (tracker.current !== walk) return;
       if (!permission.granted) throw Error('Allow motion access on your phone, or enter the dimensions manually.');
-      walk.onUpdate(setReading);
+
+      const onAbsBearing = (e) => {
+        if (Number.isFinite(e.alpha)) {
+          fusionRef.current.setBearing((360 - e.alpha) % 360);
+          window.removeEventListener('deviceorientationabsolute', onAbsBearing);
+          bearingListener.current = null;
+        }
+      };
+      bearingListener.current = onAbsBearing;
+      window.addEventListener('deviceorientationabsolute', onAbsBearing);
+
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        geoWatch.current = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (tracker.current !== walk) return;
+            const next = fusionRef.current.addGpsFix(pos.coords);
+            setGpsInfo({
+              fixes: fusionRef.current.gpsFixes,
+              accuracy: pos.coords.accuracy,
+              error: '',
+            });
+            if (next) setFused({ ...next });
+          },
+          (err) => {
+            if (tracker.current !== walk) return;
+            setGpsInfo((prev) => ({ ...prev, error: err.message || 'Location unavailable' }));
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+        );
+      }
+
+      walk.onUpdate((r) => {
+        setReading(r);
+        const next = fusionRef.current.updatePdr(r.rawX, r.rawY, r.walkedMetres);
+        setFused({ ...next });
+      });
       walk.reset(0, 0, 0);
       walk.startWalk(0);
       setMode('walking');
     } catch (err) {
-      if (tracker.current === walk) { walk.stop(); setError(err.message); }
+      if (tracker.current === walk) { stopSensors(); setError(err.message); }
     } finally {
       if (tracker.current === walk) setStarting(false);
     }
   }
-  const current = reading && { x: reading.rawX, y: reading.rawY, metres: reading.walkedMetres };
-  const canMark = reading?.status === 'ready' && !reading.fixedHeading && current.metres > corners.at(-1).metres;
+
+  const current = fused || (reading && { x: reading.rawX, y: reading.rawY, metres: reading.walkedMetres });
+  const sensorsReady = reading?.status === 'ready' || gpsInfo.fixes > 0;
+  const canMark = sensorsReady && !reading?.fixedHeading && current && current.metres > corners.at(-1).metres;
+  const canFinish =
+    sensorsReady &&
+    !reading?.fixedHeading &&
+    ((corners.length >= 3 && current && current.metres > corners.at(-1).metres) || corners.length >= 4);
+
   function finish() {
     try {
-      const boundary = measureBoundary(corners, current);
-      tracker.current.stop();
+      const hasTrailingLeg = current && current.metres > corners.at(-1).metres;
+      const boundary = hasTrailingLeg
+        ? measureBoundary(corners, current)
+        : measureBoundary(corners.slice(0, -1), corners.at(-1));
+      stopSensors();
       setError('');
       setResult(boundary);
       setMode('review');
     } catch (err) { setError(err.message); }
   }
+
   return <div className="compound-measure">
     {mode === 'manual' ? <>
       <div className="atlas-inline">
@@ -88,7 +158,18 @@ export default function CompoundMeasurement({ busy }) {
         const r = span * 0.025;
         return <>
           <strong>{metres(current?.metres || 0)} walked · {corners.length} corners marked</strong>
-          <p>Tap at each corner to drop a point. Straight border lines connect each corner in order. Back at corner 1, finish the loop.</p>
+          <p role="status">
+            {gpsInfo.fixes > 0 && gpsInfo.accuracy !== null
+              ? `GPS + Motion active (±${Math.round(gpsInfo.accuracy)} m)`
+              : gpsInfo.error
+                ? 'Motion sensors only — enable Location for higher outdoor accuracy.'
+                : 'Acquiring GPS lock alongside motion sensors…'}
+          </p>
+          <p>
+            {corners.length >= 3
+              ? 'Tap at each new corner. When back at corner 1, tap Finish at corner 1 (do not mark corner 1 again).'
+              : 'Tap at each corner to drop a point. Straight border lines connect each corner in order.'}
+          </p>
           <svg
             aria-label="Live site border preview"
             role="img"
@@ -116,6 +197,18 @@ export default function CompoundMeasurement({ busy }) {
                 vectorEffect="non-scaling-stroke"
               />
             )}
+            {corners.length >= 3 && current && (
+              <line
+                x1={current.x}
+                y1={current.y}
+                x2={corners[0].x}
+                y2={corners[0].y}
+                stroke="#94a3b8"
+                strokeWidth="1.5"
+                strokeDasharray="3 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             {corners.map((p, i) => (
               <circle
                 key={i}
@@ -128,10 +221,10 @@ export default function CompoundMeasurement({ busy }) {
             {current && <circle cx={current.x} cy={current.y} r={r * 0.9} fill="#2563eb" />}
           </svg>
           {reading?.status === 'paused' ? <p role="status">The walk was interrupted. Restart at corner 1.</p>
-            : reading?.status === 'missing' && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
+            : reading?.status === 'missing' && gpsInfo.fixes === 0 && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
           {reading?.fixedHeading && <p role="status">Waiting for a direction sensor to register your turns.</p>}
           <button type="button" className="atlas-primary" disabled={!canMark} onClick={()=>{setCorners([...corners,current]);setError('');}}>Mark corner {corners.length+1}</button>
-          <button type="button" disabled={corners.length<3 || !canMark} onClick={finish}>Finish at corner 1</button>
+          <button type="button" disabled={!canFinish} onClick={finish}>Finish at corner 1</button>
           {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
         </>;
       })()}

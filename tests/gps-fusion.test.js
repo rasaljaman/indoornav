@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GpsPdrFusion, latLonToLocalMeters } from '../src/lib/gpsFusion.js';
+import { PositionTracker } from '../src/lib/positioning.js';
+
+test('GPS+PDR fusion corrects cumulative stride overshoot when returning to corner 1', () => {
+  const fusion = new GpsPdrFusion({ maxAccuracyMeters: 25, bearingDeg: 0 });
+  const originLat = 10.0;
+  const originLon = 76.0;
+  // First fix at corner 1 (0, 0)
+  fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 4 });
+
+  // Walk 30 m North, 20 m East, 30 m South, 20 m West with 25% PDR stride over-estimation.
+  const metersPerDegLat = 111319.49;
+  const metersPerDegLon = 111319.49 * Math.cos((originLat * Math.PI) / 180);
+
+  // Corner 2: 30m North, PDR thinks 38m North
+  fusion.updatePdr(0, -38, 38);
+  fusion.addGpsFix({
+    latitude: originLat + 30 / metersPerDegLat,
+    longitude: originLon,
+    accuracy: 4,
+  });
+
+  // Return to Corner 1: GPS says (0, 0), PDR drifted to (5, -8)
+  fusion.updatePdr(5, -8, 125);
+  const end = fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 3 });
+
+  // Multiple fixes at corner 1 pull fused position within ~2m of (0, 0) instead of (5, -8)
+  const settled = fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 3 });
+  assert.ok(Math.hypot(end.x, end.y) < 3.5, `expected drift < 3.5m, got ${Math.hypot(end.x, end.y)}`);
+  assert.ok(Math.hypot(settled.x, settled.y) < 1.0, `expected settled < 1m, got ${Math.hypot(settled.x, settled.y)}`);
+});
+
+test('latLonToLocalMeters rotates North-East coordinates to match initial walking bearing', () => {
+  const originLat = 10.0;
+  const originLon = 76.0;
+  const metersPerDegLon = 111319.49 * Math.cos((originLat * Math.PI) / 180);
+  // Walking East (bearing 90°) for 10m should map to up (0, -10) on the map.
+  const pt = latLonToLocalMeters(originLat, originLon + 10 / metersPerDegLon, originLat, originLon, 90);
+  assert.ok(Math.abs(pt.x) < 0.01);
+  assert.ok(Math.abs(pt.y + 10) < 0.01);
+});
+
+test('PositionTracker compensates upright tilt when computing yaw from DeviceOrientation', () => {
+  const t = new PositionTracker({ pixelsPerMeter: 1, stepLengthMeters: 0.7 });
+  t.reset(0, 0, 0);
+  t.handleDeviceOrientation({ type: 'deviceorientationabsolute', alpha: 200, beta: 90, gamma: 0, timeStamp: 20 });
+  assert.equal(Math.round(t.heading), 0);
+
+  // Turning 90° right while holding phone upright (beta = 90°) updates heading by +90°
+  t.handleDeviceOrientation({ type: 'deviceorientationabsolute', alpha: 110, beta: 90, gamma: 0, timeStamp: 30 });
+  assert.equal(Math.round(t.heading), 90);
+});
