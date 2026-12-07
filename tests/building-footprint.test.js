@@ -7,6 +7,7 @@ import {
   resizeWallToMeters,
   findFloorBelow,
   seedVerticalShafts,
+  ensureShaftWaypoints,
 } from '../src/lib/buildingFootprint.js';
 
 test('footprintToPerimeterWalls creates one editable wall per building side in floor pixels', () => {
@@ -74,4 +75,22 @@ test('seedVerticalShafts clones only stairs and lifts at identical positions', (
     { x: 230, y: 230, type: 'lift' },
     { x: 340, y: 240, type: 'stairs' },
   ]);
+  assert.equal(seeded.connectors.length, 2);
+  assert.equal(seeded.connectors[0].belowNodeId, 'n2');
+});
+
+test('ensureShaftWaypoints auto-places lift at center and stairs at nearby door opening', () => {
+  const walls = [{ id: 'w1', x1: 300, y1: 200, x2: 380, y2: 200 }];
+  const doors = [{ id: 'd1', wall_id: 'w1', position_along_wall: 0.5 }];
+  const rooms = [
+    { id: 'r-lift', name: 'Lift 1', category: 'lift', shape_data: [100, 100, 160, 100, 160, 160, 100, 160] },
+    { id: 'r-stairs', name: 'Stairs 1', category: 'stairs', shape_data: [300, 200, 380, 200, 380, 280, 300, 280] },
+  ];
+  let seq = 0;
+  const res = ensureShaftWaypoints(rooms, [], doors, walls, () => `auto-${++seq}`);
+  assert.equal(res.nodes.length, 2);
+  assert.deepEqual(res.nodes[0], { id: 'auto-1', x: 130, y: 130, type: 'lift', label: 'Lift 1' });
+  assert.deepEqual(res.nodes[1], { id: 'auto-2', x: 340, y: 200, type: 'stairs', label: 'Stairs 1' });
+  assert.equal(res.rooms[0].access_node_id, 'auto-1');
+  assert.equal(res.rooms[1].access_node_id, 'auto-2');
 });

@@ -92,26 +92,138 @@ export function findFloorBelow(levels = [], currentFloor) {
 const SHAFT_ROOM_CATEGORIES = new Set(['stairs', 'lift']);
 const SHAFT_NODE_TYPES = new Set(['stairs', 'lift', 'elevator']);
 
+function roomCenterAndBounds(shapeData = []) {
+  if (!shapeData || shapeData.length < 6) return null;
+  let sx = 0, sy = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const count = shapeData.length / 2;
+  for (let i = 0; i < shapeData.length; i += 2) {
+    const x = shapeData[i], y = shapeData[i + 1];
+    sx += x; sy += y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { cx: Math.round(sx / count), cy: Math.round(sy / count), minX, minY, maxX, maxY };
+}
+
+function findNearbyDoorPoint(bounds, doors = [], walls = []) {
+  if (!bounds || !doors.length || !walls.length) return null;
+  const wallById = new Map(walls.map((w) => [w.id, w]));
+  let best = null;
+  let bestDist = 45;
+  for (const d of doors) {
+    const w = wallById.get(d.wall_id);
+    if (!w) continue;
+    const t = d.position_along_wall || 0.5;
+    const dx = Math.round(w.x1 + t * (w.x2 - w.x1));
+    const dy = Math.round(w.y1 + t * (w.y2 - w.y1));
+    const clampX = Math.max(bounds.minX, Math.min(bounds.maxX, dx));
+    const clampY = Math.max(bounds.minY, Math.min(bounds.maxY, dy));
+    const dist = Math.hypot(dx - clampX, dy - clampY);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = { x: dx, y: dy };
+    }
+  }
+  return best;
+}
+
+/**
+ * Ensure every `lift` or `stairs` room has a corresponding `lift`/`stairs` waypoint
+ * (placed at its door opening if present, otherwise at the room center) and linked via `access_node_id`.
+ */
+export function ensureShaftWaypoints(rooms = [], nodes = [], doors = [], walls = [], createId) {
+  const nextNodes = [...nodes];
+  const addedNodes = [];
+  const nextRooms = rooms.map((r) => {
+    if (!SHAFT_ROOM_CATEGORIES.has(r.category)) return r;
+    const expectedTypes = r.category === 'lift' ? new Set(['lift', 'elevator']) : new Set(['stairs']);
+    const existing =
+      (r.access_node_id && nextNodes.find((n) => n.id === r.access_node_id && expectedTypes.has(n.type))) ||
+      (() => {
+        const info = roomCenterAndBounds(r.shape_data);
+        if (!info) return null;
+        return nextNodes.find(
+          (n) =>
+            expectedTypes.has(n.type) &&
+            n.x >= info.minX - 35 &&
+            n.x <= info.maxX + 35 &&
+            n.y >= info.minY - 35 &&
+            n.y <= info.maxY + 35,
+        );
+      })();
+
+    if (existing) {
+      return r.access_node_id === existing.id ? r : { ...r, access_node_id: existing.id };
+    }
+
+    const info = roomCenterAndBounds(r.shape_data);
+    if (!info) return r;
+    const doorPt = findNearbyDoorPoint(info, doors, walls);
+    const pt = doorPt || { x: info.cx, y: info.cy };
+    const newNode = {
+      id: createId(),
+      x: pt.x,
+      y: pt.y,
+      type: r.category,
+      label: r.name || (r.category === 'lift' ? 'Lift' : 'Stairs'),
+    };
+    nextNodes.push(newNode);
+    addedNodes.push(newNode);
+    return { ...r, access_node_id: newNode.id };
+  });
+
+  return { rooms: nextRooms, nodes: nextNodes, addedNodes };
+}
+
 export function seedVerticalShafts(belowFloorData, createId) {
-  if (!belowFloorData) return { rooms: [], nodes: [] };
-  const rooms = (belowFloorData.rooms || [])
-    .filter((r) => SHAFT_ROOM_CATEGORIES.has(r.category))
-    .map((r) => ({
-      id: createId(),
-      name: r.name,
-      category: r.category,
-      shape_data: [...(r.shape_data || [])],
-      color: r.color || null,
-      access_node_id: null,
-    }));
-  const nodes = (belowFloorData.nodes || [])
-    .filter((n) => SHAFT_NODE_TYPES.has(n.type))
-    .map((n) => ({
-      id: createId(),
+  if (!belowFloorData) return { rooms: [], nodes: [], connectors: [] };
+  const belowShaftNodes = (belowFloorData.nodes || []).filter((n) => SHAFT_NODE_TYPES.has(n.type));
+  const nodeMap = new Map();
+  const connectors = [];
+  const seededNodes = [];
+
+  for (const n of belowShaftNodes) {
+    const newId = createId();
+    const cloned = {
+      id: newId,
       x: n.x,
       y: n.y,
       type: n.type,
       label: n.label || null,
-    }));
-  return { rooms, nodes };
+    };
+    nodeMap.set(n.id, cloned);
+    seededNodes.push(cloned);
+    connectors.push({
+      belowNodeId: n.id,
+      newNodeId: newId,
+      type: n.type === 'elevator' ? 'lift' : n.type,
+    });
+  }
+
+  const rawRooms = (belowFloorData.rooms || [])
+    .filter((r) => SHAFT_ROOM_CATEGORIES.has(r.category))
+    .map((r) => {
+      const mappedNode = r.access_node_id ? nodeMap.get(r.access_node_id) : null;
+      return {
+        id: createId(),
+        name: r.name,
+        category: r.category,
+        shape_data: [...(r.shape_data || [])],
+        color: r.color || null,
+        access_node_id: mappedNode?.id || null,
+      };
+    });
+
+  // Also ensure any lift/stairs room from below that lacked a waypoint gets one on the new floor.
+  const ensured = ensureShaftWaypoints(
+    rawRooms,
+    seededNodes,
+    belowFloorData.doors || [],
+    belowFloorData.walls || [],
+    createId,
+  );
+
+  return { rooms: ensured.rooms, nodes: ensured.nodes, connectors };
 }

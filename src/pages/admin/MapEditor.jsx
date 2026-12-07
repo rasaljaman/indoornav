@@ -11,7 +11,7 @@ import WalkCapturePanel from '../../components/map/WalkCapturePanel';
 import { useMapHistory } from '../../hooks/useMapHistory';
 import { validateGraph } from '../../lib/graphValidation';
 import { findMultiFloorPath, findClosestNodeToRoom } from '../../lib/pathfinding';
-import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls, findFloorBelow, seedVerticalShafts } from '../../lib/buildingFootprint';
+import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls, findFloorBelow, seedVerticalShafts, ensureShaftWaypoints } from '../../lib/buildingFootprint';
 
 const INITIAL_STATE = {
   rooms: [],
@@ -51,6 +51,7 @@ function FloorEditor() {
   const [floorOrg,setFloorOrg] = useState(null);
   const [siteContext, setSiteContext] = useState(null);
   const [belowFloorData, setBelowFloorData] = useState(null);
+  const [pendingShaftConnectors, setPendingShaftConnectors] = useState([]);
 
   // Grid & Snap state
   const [gridVisible, setGridVisible] = useState(true);
@@ -174,7 +175,8 @@ function FloorEditor() {
       const seededShafts =
         isBrandNewFloor && belowFl
           ? seedVerticalShafts(belowFl, () => crypto.randomUUID())
-          : { rooms: [], nodes: [] };
+          : { rooms: [], nodes: [], connectors: [] };
+      setPendingShaftConnectors(seededShafts.connectors || []);
 
       const loaded={
         ...INITIAL_STATE,
@@ -261,7 +263,16 @@ function FloorEditor() {
 
   // Update Rooms (from drag or canvas draw)
   const handleRoomsChange = useCallback((updatedRooms) => {
-    pushState((prev) => ({ ...prev, rooms: updatedRooms }), 'Update rooms');
+    pushState((prev) => {
+      const ensured = ensureShaftWaypoints(
+        updatedRooms,
+        prev.nodes,
+        prev.doors,
+        prev.walls,
+        () => crypto.randomUUID(),
+      );
+      return { ...prev, rooms: ensured.rooms, nodes: ensured.nodes };
+    }, 'Update rooms');
   }, [pushState]);
 
   // Update Nodes (from drag or placement)
@@ -688,6 +699,33 @@ function FloorEditor() {
         removed[key] = savedState[key].filter(row => !ids.has(row.id)).map(row => row.id);
       }
       const {data:revision} = await supabase.rpc('save_floor_plan',{p_floor:floorId,p_revision:floorData.map_revision,p_map:map,p_removed:removed}).throwOnError();
+      const nodeIdSet = new Set(nodes.map((n) => n.id));
+      const toLink = pendingShaftConnectors.filter(
+        (c) =>
+          nodeIdSet.has(c.newNodeId) &&
+          !floorConnectors.some(
+            (fc) =>
+              (fc.node_a === c.belowNodeId && fc.node_b === c.newNodeId) ||
+              (fc.node_a === c.newNodeId && fc.node_b === c.belowNodeId),
+          ),
+      );
+      if (toLink.length > 0) {
+        const { data: createdConns } = await supabase
+          .from('floor_connectors')
+          .insert(
+            toLink.map((c) => ({
+              node_a: c.belowNodeId,
+              node_b: c.newNodeId,
+              type: c.type,
+              weight: c.type === 'lift' ? 15 : 30,
+            })),
+          )
+          .select();
+        if (createdConns?.length) {
+          setFloorConnectors((prev) => [...prev, ...createdConns]);
+        }
+      }
+      setPendingShaftConnectors([]);
       setFloorData(prev=>({...prev, map_revision:revision, blueprint_url:blueprintUrl}));
       const next = {...INITIAL_STATE,...map};
       resetHistory(next);setSavedState(next);
@@ -1118,10 +1156,17 @@ function FloorEditor() {
         onCreateConnector={handleCreateConnector}
         onDeleteConnector={handleDeleteConnector}
         onUpdateRoom={(updatedRoom) => {
-          pushState((prev) => ({
-            ...prev,
-            rooms: prev.rooms.map((r) => (r.id === updatedRoom.id ? updatedRoom : r)),
-          }), 'Update room properties');
+          pushState((prev) => {
+            const nextRooms = prev.rooms.map((r) => (r.id === updatedRoom.id ? updatedRoom : r));
+            const ensured = ensureShaftWaypoints(
+              nextRooms,
+              prev.nodes,
+              prev.doors,
+              prev.walls,
+              () => crypto.randomUUID(),
+            );
+            return { ...prev, rooms: ensured.rooms, nodes: ensured.nodes };
+          }, 'Update room properties');
         }}
         onDeleteRoom={handleDeleteRoom}
         onUpdateNode={(updatedNode) => {
