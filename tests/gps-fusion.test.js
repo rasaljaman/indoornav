@@ -3,6 +3,25 @@ import assert from 'node:assert/strict';
 import { GpsPdrFusion, latLonToLocalMeters } from '../src/lib/gpsFusion.js';
 import { PositionTracker } from '../src/lib/positioning.js';
 
+test('stationary GPS warm-up jump at corner 1 does not move or add walked metres', () => {
+  const fusion = new GpsPdrFusion({ maxAccuracyMeters: 20, bearingDeg: 0 });
+  const originLat = 10.0;
+  const originLon = 76.0;
+  const metersPerDegLat = 111319.49;
+
+  // Initial coarse fix at corner 1, then GPS settles 18m away while phone is completely still
+  fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 18 });
+  const afterSettle = fusion.addGpsFix({
+    latitude: originLat + 18 / metersPerDegLat,
+    longitude: originLon,
+    accuracy: 3,
+  });
+
+  assert.equal(afterSettle.x, 0);
+  assert.equal(afterSettle.y, 0);
+  assert.equal(afterSettle.metres, 0);
+});
+
 test('GPS+PDR fusion corrects cumulative stride overshoot when returning to corner 1', () => {
   const fusion = new GpsPdrFusion({ maxAccuracyMeters: 25, bearingDeg: 0 });
   const originLat = 10.0;
@@ -26,7 +45,8 @@ test('GPS+PDR fusion corrects cumulative stride overshoot when returning to corn
   fusion.updatePdr(5, -8, 125);
   const end = fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 3 });
 
-  // Multiple fixes at corner 1 pull fused position within ~2m of (0, 0) instead of (5, -8)
+  // One more step arriving at corner 1 pulls fused position within 1m of (0, 0)
+  fusion.updatePdr(5, -8, 125.7);
   const settled = fusion.addGpsFix({ latitude: originLat, longitude: originLon, accuracy: 3 });
   assert.ok(Math.hypot(end.x, end.y) < 3.5, `expected drift < 3.5m, got ${Math.hypot(end.x, end.y)}`);
   assert.ok(Math.hypot(settled.x, settled.y) < 1.0, `expected settled < 1m, got ${Math.hypot(settled.x, settled.y)}`);
