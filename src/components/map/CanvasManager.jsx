@@ -2,6 +2,7 @@ import { useCanvasTouch } from './useCanvasTouch';
 import { CATEGORY_LABELS, CATEGORY_COLORS } from '../../lib/theme';
 import { sitePointToFloor } from '../../lib/buildingFootprint';
 import { featureTypes } from '../../lib/compound';
+import { projectPointToSegment } from '../../lib/positioning';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Stage, Layer, Image as KonvaImage, Line, Circle, Group, Text, Shape, Arc, Rect } from 'react-konva';
 import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Check, Undo2, X, Trash2 } from 'lucide-react';
@@ -336,6 +337,26 @@ export default function CanvasManager({
         return { x: w.x2, y: w.y2, snapped: true, type: 'wall_corner', label: 'Wall Corner' };
       }
     }
+
+    // 2B. Existing wall segments (so walls can start/end anywhere along an existing wall)
+    let bestWallSnap = null;
+    let bestWallDist = Infinity;
+    for (const w of (walls || [])) {
+      if (w.id === excludeWallId) continue;
+      const wallThreshold = Math.max(threshold, ((w.thickness || 12) / 2) + 6 / scale);
+      const proj = projectPointToSegment(rawX, rawY, w.x1, w.y1, w.x2, w.y2);
+      if (proj.dist <= wallThreshold && proj.dist < bestWallDist) {
+        bestWallDist = proj.dist;
+        bestWallSnap = {
+          x: Math.round(proj.x * 10) / 10,
+          y: Math.round(proj.y * 10) / 10,
+          snapped: true,
+          type: 'wall_line',
+          label: 'Existing Wall',
+        };
+      }
+    }
+    if (bestWallSnap) return bestWallSnap;
 
     // 3. Room vertices
     for (const r of (rooms || [])) {
@@ -925,7 +946,6 @@ export default function CanvasManager({
 
   // Select handlers
   const handleWallClick = (e, wallId) => {
-    if (e.type === 'tap' && !['select', 'door'].includes(currentTool)) return;
     if (currentTool === 'door') {
       const wall = walls.find((w) => w.id === wallId);
       if (wall) {
@@ -959,17 +979,14 @@ export default function CanvasManager({
       }
     }
 
+    // Only select walls when the Select tool is active; drawing tools bubble to the stage.
+    if (currentTool !== 'select') return;
     e.cancelBubble = true;
-    if (currentTool === 'select' || (currentTool === 'wall' && currentWallPts.length === 0)) {
-      onSelect({
-        type: 'wall',
-        id: wallId,
-        isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
-      });
-      if (currentTool === 'wall' && onSwitchTool) {
-        onSwitchTool('select');
-      }
-    }
+    onSelect({
+      type: 'wall',
+      id: wallId,
+      isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
+    });
   };
 
   const handleWallDragEnd = (e, wallId) => {
@@ -1023,7 +1040,7 @@ export default function CanvasManager({
   };
 
   const handleDoorClick = (e, doorId) => {
-    if (e.type === 'tap' && !['select', 'door', 'walk'].includes(currentTool)) return;
+    if (!['select', 'door', 'walk'].includes(currentTool)) return;
     e.cancelBubble = true;
     if (currentTool === 'walk') {
       const door = doors.find((d) => d.id === doorId);
@@ -1054,18 +1071,13 @@ export default function CanvasManager({
   };
 
   const handleRoomClick = (e, roomId) => {
-    if (e.type === 'tap' && currentTool !== 'select') return;
+    if (currentTool !== 'select') return;
     e.cancelBubble = true;
-    if (currentTool === 'select' || (currentTool === 'room' && currentRoomPts.length === 0)) {
-      onSelect({
-        type: 'room',
-        id: roomId,
-        isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
-      });
-      if (currentTool === 'room' && onSwitchTool) {
-        onSwitchTool('select');
-      }
-    }
+    onSelect({
+      type: 'room',
+      id: roomId,
+      isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
+    });
   };
 
   const handleNodeClick = (e, node) => {
@@ -1124,15 +1136,13 @@ export default function CanvasManager({
   };
 
   const handleEdgeClick = (e, edgeId) => {
-    if (e.type === 'tap' && !['select', 'edge'].includes(currentTool)) return;
+    if (currentTool !== 'select') return;
     e.cancelBubble = true;
-    if (currentTool === 'select' || currentTool === 'edge') {
-      onSelect({
-        type: 'edge',
-        id: edgeId,
-        isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
-      });
-    }
+    onSelect({
+      type: 'edge',
+      id: edgeId,
+      isMulti: Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey),
+    });
   };
 
   // ==========================================
