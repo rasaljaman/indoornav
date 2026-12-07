@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight, Building2, DoorOpen, Layers, Map, Plus, QrCode
 import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase } from '../../lib/offlineCache';
+import CompoundMeasurement from '../../components/map/CompoundMeasurement';
 import CompoundEditor from '../../components/map/CompoundEditor';
 import '../../atlas.css';
 
@@ -59,6 +60,7 @@ export default function AdminDashboard() {
   function addCompound(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    if (busy || !form.has('width') || !form.has('height')) return;
     run(async () => {
       const { data } = await supabase
         .from('compounds')
@@ -67,6 +69,7 @@ export default function AdminDashboard() {
           name: form.get('name').trim(),
           width_m: Number(form.get('width')),
           height_m: Number(form.get('height')),
+          ...(form.has('boundary') ? { boundary: JSON.parse(form.get('boundary')) } : {}),
         })
         .select()
         .single()
@@ -228,41 +231,10 @@ export default function AdminDashboard() {
           {(creating || !compound) && (
             <form onSubmit={addCompound} className="atlas-card">
               <h2>Create a compound</h2>
-              <p>
-                Set the width and depth of the grounds in metres. You can then draw buildings and
-                paths to scale.
-              </p>
-              <div className="atlas-inline">
-                <label>
-                  Compound name
-                  <input name="name" required maxLength={120} placeholder="Main campus" />
-                </label>
-                <label>
-                  Width (m)
-                  <input
-                    type="number"
-                    name="width"
-                    min="10"
-                    max="20000"
-                    defaultValue="200"
-                    required
-                  />
-                </label>
-                <label>
-                  Depth (m)
-                  <input
-                    type="number"
-                    name="height"
-                    min="10"
-                    max="20000"
-                    defaultValue="150"
-                    required
-                  />
-                </label>
-                <button className="atlas-primary" disabled={busy}>
-                  Create compound
-                </button>
-              </div>
+              <label>Compound name
+                <input name="name" required maxLength={120} placeholder="Main campus" />
+              </label>
+              <CompoundMeasurement busy={busy} />
             </form>
           )}
           {compound && (

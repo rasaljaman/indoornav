@@ -1,0 +1,107 @@
+import { useEffect, useRef, useState } from 'react';
+import { Footprints } from 'lucide-react';
+import { PositionTracker } from '../../lib/positioning';
+import { measureBoundary } from '../../lib/compoundBoundary';
+import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
+import { useWalkingScreen } from '../../lib/useWalkingScreen';
+
+const origin = { x: 0, y: 0, metres: 0 };
+const metres = value => value.toFixed(1) + ' m';
+
+export default function CompoundMeasurement({ busy }) {
+  const [mode, setMode] = useState('manual');
+  const [corners, setCorners] = useState([origin]);
+  const [reading, setReading] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [stride, setStride] = useWalkingStepLength();
+  const tracker = useRef(null);
+  const [starting, setStarting] = useState(false);
+  useWalkingScreen(mode === 'walking' && reading?.status !== 'paused');
+  useEffect(() => () => { tracker.current?.stop(); tracker.current = null; }, []);
+
+  function reset(next) {
+    tracker.current?.stop();
+    tracker.current = null;
+    setStarting(false);
+    setCorners([origin]);
+    setReading(null);
+    setResult(null);
+    setError('');
+    setMode(next);
+  }
+  async function start() {
+    const walk = new PositionTracker({ pixelsPerMeter: 1, stepLengthMeters: stride });
+    tracker.current = walk;
+    setStarting(true);
+    setError('');
+    try {
+      const permission = await PositionTracker.requestPermission();
+      if (tracker.current !== walk) return;
+      if (!permission.granted) throw Error('Allow motion access on your phone, or enter the dimensions manually.');
+      walk.onUpdate(setReading);
+      walk.reset(0, 0, 0);
+      walk.startWalk(0);
+      setMode('walking');
+    } catch (err) {
+      if (tracker.current === walk) { walk.stop(); setError(err.message); }
+    } finally {
+      if (tracker.current === walk) setStarting(false);
+    }
+  }
+  const current = reading && { x: reading.rawX, y: reading.rawY, metres: reading.walkedMetres };
+  const canMark = reading?.status === 'ready' && !reading.fixedHeading && current.metres > corners.at(-1).metres;
+  function finish() {
+    try {
+      const boundary = measureBoundary(corners, current);
+      tracker.current.stop();
+      setError('');
+      setResult(boundary);
+      setMode('review');
+    } catch (err) { setError(err.message); }
+  }
+  return <div className="compound-measure">
+    {mode === 'manual' ? <>
+      <div className="atlas-inline">
+        <label>Width (m)<input type="number" name="width" min="10" max="20000" defaultValue="200" required /></label>
+        <label>Depth (m)<input type="number" name="height" min="10" max="20000" defaultValue="150" required /></label>
+      </div>
+      <button type="button" onClick={() => reset('setup')}><Footprints size={17}/> Walk to measure</button>
+    </> : <>
+      {mode === 'setup' && <>
+        <p>Stand at the first corner. Point the top of your phone along the first side. This direction will be up on your map.</p>
+        <label>Length of one step (m)
+          <select value={stride} onChange={e => setStride(Number(e.target.value))}>
+            {[...new Set([stride,...Array.from({length:27},(_,i)=>(20+i*5)/100)])].sort((a,b)=>a-b).map(v=><option key={v} value={v}>{v.toFixed(2)}</option>)}
+          </select>
+        </label>
+        <button type="button" className="atlas-primary" disabled={starting} onClick={start}>{starting ? 'Checking sensors…' : 'Start at corner 1'}</button>
+      </>}
+      {mode === 'walking' && <>
+        <strong>{metres(current?.metres || 0)} walked · {corners.length} corners marked</strong>
+        <p>Keep the phone pointing along your walk. Tap at each new corner before turning. Back at corner 1, finish the loop.</p>
+        {reading?.status === 'paused' ? <p role="status">The walk was interrupted. Restart at corner 1.</p>
+          : reading?.status === 'missing' && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
+        {reading?.fixedHeading && <p role="status">Waiting for a direction sensor to register your turns.</p>}
+        <button type="button" className="atlas-primary" disabled={!canMark} onClick={()=>{setCorners([...corners,current]);setError('');}}>Mark corner {corners.length+1}</button>
+        <button type="button" disabled={corners.length<3 || !canMark} onClick={finish}>Finish at corner 1</button>
+        {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
+      </>}
+      {mode === 'review' && result && <>
+        <strong>Estimated boundary · {metres(result.perimeter)}</strong>
+        <svg aria-label="Measured compound outline" role="img" viewBox={[-1,-1,result.width+2,result.depth+2].join(' ')}>
+          <polygon points={result.points.join(' ')} fill="#daeeda" stroke="#238055" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
+        </svg>
+        <p>{metres(result.width)} wide × {metres(result.depth)} deep · {result.area.toFixed(1)} m²</p>
+        <details><summary>Side lengths · {result.sides.length} sides</summary><ol>{result.sides.map((side,i)=><li key={i}>Corner {i+1} to {(i+1)%result.sides.length+1} · {metres(side)}</li>)}</ol></details>
+        <input type="hidden" name="boundary" value={JSON.stringify(result.points)}/>
+        <input type="hidden" name="width" value={Math.max(10,Math.ceil(result.width))}/>
+        <input type="hidden" name="height" value={Math.max(10,Math.ceil(result.depth))}/>
+      </>}
+      {error && <p role="alert">{error}</p>}
+      {(mode === 'walking' || mode === 'review') && <button type="button" disabled={busy} onClick={()=>reset('setup')}>Restart measurement</button>}
+      <button type="button" disabled={busy} onClick={()=>reset('manual')}>Enter dimensions manually</button>
+    </>}
+    {(mode === 'manual' || mode === 'review') && <button type="submit" className="atlas-primary" disabled={busy}>Create compound</button>}
+  </div>;
+}

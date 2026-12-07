@@ -204,6 +204,10 @@ export default function CompoundMap({
           stroke="#b4c1b8"
           strokeWidth={unit * 2}
         />
+        {compound.boundary?.length >= 3 && <polygon
+          points={compound.boundary.join(' ')} fill="#deebdd" stroke="#488264"
+          strokeWidth={unit * 2} pointerEvents="none" aria-label="Walked compound boundary"
+        />}
         {showGrid && <rect width={w} height={h} fill="url(#atlas-grid)" />}
         {ordered.map((f) => {
           const type = featureTypes[f.kind],
