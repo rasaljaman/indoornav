@@ -172,6 +172,13 @@ function VenueView({ slug }) {
     r?.floorSegments?.length && r.floorSegments.every((s) => Number.isFinite(s.metres))
       ? r.floorSegments.reduce((sum, segment) => sum + segment.metres, 0)
       : null;
+  const altRoute =
+    hasBothVerticalOptions && routeMode === 'auto'
+      ? route === stairsRoute
+        ? liftRoute
+        : stairsRoute
+      : null;
+  const altSegment = altRoute?.floorSegments.find((s) => s.floorId === layer);
   const routeMetres = totalRouteMetres(route);
   const [sectionIndex, setSectionIndex] = useState(0);
   const segment =
@@ -454,6 +461,7 @@ function VenueView({ slug }) {
               edges={floorMap.edges}
               blueprintUrl={floor.blueprint_url}
               path={segment?.nodeIds || EMPTY}
+              alternatePath={altSegment?.nodeIds || EMPTY}
               liveLocation={live?.floor_id === layer ? live : null}
               walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
               pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : null}
@@ -595,15 +603,15 @@ function VenueView({ slug }) {
                 <div className="atlas-row">
                   <button
                     type="button"
-                    aria-pressed={route === stairsRoute}
-                    onClick={() => setRouteMode('stairs')}
+                    aria-pressed={routeMode === 'stairs' || (routeMode === 'auto' && route === stairsRoute)}
+                    onClick={() => setRouteMode(routeMode === 'stairs' ? 'auto' : 'stairs')}
                   >
                     Via Stairs{totalRouteMetres(stairsRoute) !== null ? ` · ${totalRouteMetres(stairsRoute)} m` : ''}
                   </button>
                   <button
                     type="button"
-                    aria-pressed={route === liftRoute}
-                    onClick={() => setRouteMode('lift')}
+                    aria-pressed={routeMode === 'lift' || (routeMode === 'auto' && route === liftRoute)}
+                    onClick={() => setRouteMode(routeMode === 'lift' ? 'auto' : 'lift')}
                   >
                     Via Lift{totalRouteMetres(liftRoute) !== null ? ` · ${totalRouteMetres(liftRoute)} m` : ''}
                   </button>

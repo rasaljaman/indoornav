@@ -93,6 +93,7 @@ export default function VisitorMap({
   walking = false,
   pixelsPerMetre = null,
   path = [],
+  alternatePath = [],
   onPickRoom, onPickPoint, target,
 }) {
   const stageRef = useRef(null);
@@ -349,6 +350,15 @@ export default function VisitorMap({
     return pts;
   }, [path, nodes, displayPos, liveLocation]);
 
+  const alternateRoutePoints = useMemo(() => {
+    if (!alternatePath || alternatePath.length === 0) return [];
+    const nodesMap = new Map(nodes.map((n) => [n.id, n]));
+    return alternatePath.flatMap((id) => {
+      const n = nodesMap.get(id);
+      return n ? [n.x, n.y] : [];
+    });
+  }, [alternatePath, nodes]);
+
   // Route pulse glow animation
   useEffect(() => {
     if (path.length > 0) {
@@ -503,6 +513,27 @@ export default function VisitorMap({
               );
             })}
           </Group>
+
+          {/* Alternate Route Overlay (Google Maps-style secondary option) */}
+          {alternateRoutePoints.length > 2 && (
+            <Group opacity={0.78} listening={false}>
+              <Line
+                points={alternateRoutePoints}
+                stroke="#FFFFFF"
+                strokeWidth={7 / scale}
+                lineCap="round"
+                lineJoin="round"
+              />
+              <Line
+                points={alternateRoutePoints}
+                stroke="#64748B"
+                strokeWidth={4 / scale}
+                lineCap="round"
+                lineJoin="round"
+                dash={[8 / scale, 6 / scale]}
+              />
+            </Group>
+          )}
 
           {/* Active Route Overlay (Shortening behind the user) */}
           {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#16a365" stroke="white" strokeWidth={2/scale} listening={false}/>}

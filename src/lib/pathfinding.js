@@ -1,3 +1,5 @@
+import { projectPointToSegment } from './positioning.js';
+
 /**
  * Computes the real-world distance between two nodes in meters
  */
@@ -40,12 +42,18 @@ export function findShortestPath(startId, endId, nodes, edges, pixelsPerMeter = 
   const adjList = {};
   nodes.forEach(n => adjList[n.id] = []);
   
-  // Normal edges
+  // Normal edges (also bridge T-junctions where a node sits directly on an edge)
+  const nodesByFloor = new Map();
+  for (const n of nodes) {
+    if (!nodesByFloor.has(n.floor_id)) nodesByFloor.set(n.floor_id, []);
+    nodesByFloor.get(n.floor_id).push(n);
+  }
+
   edges.forEach(e => {
+    const n1 = nodesMap.get(e.from_node);
+    const n2 = nodesMap.get(e.to_node);
     let w = parseFloat(e.weight);
     if (!w || w <= 0) {
-      const n1 = nodesMap.get(e.from_node);
-      const n2 = nodesMap.get(e.to_node);
       if (n1 && n2) {
         const ppm = getPpm(n1.floor_id);
         w = computeEdgeDistance(n1, n2, ppm);
@@ -57,8 +65,37 @@ export function findShortestPath(startId, endId, nodes, edges, pixelsPerMeter = 
     if (adjList[e.from_node] && adjList[e.to_node]) {
       adjList[e.from_node].push({ target: e.to_node, weight: w, is_connector: false });
       adjList[e.to_node].push({ target: e.from_node, weight: w, is_connector: false });
+
+      if (n1 && n2 && n1.floor_id === n2.floor_id) {
+        const floorList = nodesByFloor.get(n1.floor_id) || [];
+        for (const mid of floorList) {
+          if (mid.id === n1.id || mid.id === n2.id) continue;
+          const proj = projectPointToSegment(mid.x, mid.y, n1.x, n1.y, n2.x, n2.y);
+          if (proj.dist <= 4 && proj.t > 0.01 && proj.t < 0.99) {
+            const w1 = Math.max(0.01, w * proj.t);
+            const w2 = Math.max(0.01, w * (1 - proj.t));
+            adjList[n1.id].push({ target: mid.id, weight: w1, is_connector: false });
+            adjList[mid.id].push({ target: n1.id, weight: w1, is_connector: false });
+            adjList[mid.id].push({ target: n2.id, weight: w2, is_connector: false });
+            adjList[n2.id].push({ target: mid.id, weight: w2, is_connector: false });
+          }
+        }
+      }
     }
   });
+
+  // Merge colocated nodes on the same floor (e.g., overlapping junctions)
+  for (const floorList of nodesByFloor.values()) {
+    for (let i = 0; i < floorList.length; i++) {
+      for (let j = i + 1; j < floorList.length; j++) {
+        const a = floorList[i], b = floorList[j];
+        if (Math.hypot(a.x - b.x, a.y - b.y) <= 2) {
+          adjList[a.id].push({ target: b.id, weight: 0.01, is_connector: false });
+          adjList[b.id].push({ target: a.id, weight: 0.01, is_connector: false });
+        }
+      }
+    }
+  }
 
   // Cross-floor connector edges
   if (Array.isArray(floorConnectors)) {

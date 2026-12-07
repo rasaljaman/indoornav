@@ -171,3 +171,32 @@ test('supports both stairs and lift routes and respects avoidStairs and avoidLif
 
   assert.equal(routeVenue(withLift, start, end, { avoidStairs: true, avoidLift: true }), null);
 });
+
+test('bridges T-junctions on existing corridor edges and overlapping junctions', () => {
+  const venue = makeVenue({
+    ...bundle,
+    nodes: [
+      { id: 'in', floor_id: 'ground', type: 'entrance', x: 220, y: 120 },
+      { id: 'left', floor_id: 'ground', type: 'junction', x: 80, y: 120 },
+      { id: 't-junc', floor_id: 'ground', type: 'junction', x: 120, y: 120 },
+      { id: 'lift-a', floor_id: 'ground', type: 'lift', x: 120, y: 40 },
+      { id: 'lift-b', floor_id: 'upper', type: 'lift', x: 120, y: 40 },
+      { id: 'dup-1', floor_id: 'upper', type: 'junction', x: 40, y: 120 },
+      { id: 'dup-2', floor_id: 'upper', type: 'junction', x: 40, y: 120 },
+      { id: 'gym-door', floor_id: 'upper', type: 'room_door', x: 40, y: 120 },
+    ],
+    edges: [
+      { from_node: 'in', to_node: 'left', weight: 140 },
+      { from_node: 'lift-a', to_node: 't-junc', weight: 80 },
+      { from_node: 'lift-b', to_node: 'dup-1', weight: 113 },
+    ],
+    floorConnectors: [
+      { node_a: 'lift-a', node_b: 'lift-b', type: 'lift', weight: 15 },
+    ],
+  });
+  const start = venue.places.find((p) => p.id === 'parking');
+  const end = venue.places.find((p) => p.id === 'room');
+  const route = routeVenue(venue, start, end, { avoidStairs: true, avoidLift: false });
+  assert.ok(route, 'Expected T-junction + colocated nodes to form a valid lift route');
+  assert.deepEqual(route.connectorsUsed.map((c) => c.type), ['entrance', 'lift']);
+});
