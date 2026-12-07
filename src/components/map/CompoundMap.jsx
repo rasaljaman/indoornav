@@ -17,6 +17,7 @@ import {
   Maximize,
 } from 'lucide-react';
 import { featureTypes, isWalkway } from '../../lib/compound';
+import { buildGroundFloorPreview, DEFAULT_PREVIEW_LABEL_CATEGORIES } from '../../lib/buildingFootprint';
 
 const symbols = {
   tree: TreePine,
@@ -58,6 +59,8 @@ export default function CompoundMap({
   destination,
   showNames = true,
   showGrid = false,
+  bundle = null,
+  previewLabelCategories = null,
 }) {
   const ref = useRef(null);
   const gesture = useRef(null);
@@ -74,6 +77,9 @@ export default function CompoundMap({
     observer.observe(ref.current);
     return ()=>observer.disconnect();
   },[]);
+  const activeLabelSet = new Set(
+    previewLabelCategories || compound?.preview_label_categories || DEFAULT_PREVIEW_LABEL_CATEGORIES,
+  );
   const w = compound.width_m,
     h = compound.height_m;
   const unit = Math.max(w / size.width, h / size.height) / zoom;
@@ -233,6 +239,74 @@ export default function CompoundMap({
                   strokeLinejoin="round"
                 />
               )}
+              {f.kind === 'building' && f.building_id && bundle && (() => {
+                const preview = buildGroundFloorPreview(f.building_id, pts, bundle);
+                if (!preview) return null;
+                const shownRoomCats = new Set();
+                return (
+                  <g pointerEvents="none">
+                    {preview.rooms.map((r) => (
+                      <polygon
+                        key={`pv-r-${r.id}`}
+                        points={r.points.join(' ')}
+                        fill={r.color || '#f1f5f9'}
+                        stroke="#64748b"
+                        strokeWidth={unit * 0.6}
+                        opacity={0.42}
+                      />
+                    ))}
+                    {preview.walls.map((wl) => (
+                      <line
+                        key={`pv-w-${wl.id}`}
+                        x1={wl.x1}
+                        y1={wl.y1}
+                        x2={wl.x2}
+                        y2={wl.y2}
+                        stroke="#1e293b"
+                        strokeWidth={Math.max(wl.thickness, unit * 1.4)}
+                        strokeLinecap="round"
+                        opacity={0.48}
+                      />
+                    ))}
+                    {showNames && preview.rooms.map((r) => {
+                      if (!r.name || !activeLabelSet.has(r.category)) return null;
+                      shownRoomCats.add(r.category);
+                      return (
+                        <text
+                          key={`pv-rl-${r.id}`}
+                          x={r.center[0]}
+                          y={r.center[1]}
+                          fontSize={9.5 * unit}
+                          textAnchor="middle"
+                          className="atlas-label"
+                          strokeWidth={2.4 * unit}
+                          opacity={0.9}
+                        >
+                          {r.name}
+                        </text>
+                      );
+                    })}
+                    {showNames && preview.nodes.map((n) => {
+                      if (!n.label || !activeLabelSet.has(n.category)) return null;
+                      if (shownRoomCats.has(n.category)) return null;
+                      return (
+                        <text
+                          key={`pv-nl-${n.id}`}
+                          x={n.x}
+                          y={n.y}
+                          fontSize={9.5 * unit}
+                          textAnchor="middle"
+                          className="atlas-label"
+                          strokeWidth={2.4 * unit}
+                          opacity={0.9}
+                        >
+                          {n.label}
+                        </text>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
               {type.shape === 'line' && (
                 <>
                   <polyline

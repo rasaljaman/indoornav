@@ -477,6 +477,7 @@ function VenueView({ slug }) {
               key={compound.id}
               compound={compound}
               features={features.filter((f) => f.compound_id === compound.id)}
+              bundle={data}
               selected={selected?.id}
               route={segment?.nodes}
               origin={live?.floor_id === layer ? live : from?.layer === layer ? endpoint(from) : null}

@@ -4,6 +4,80 @@
  */
 
 export const DEFAULT_FLOOR_PPM = 40;
+export const DEFAULT_PREVIEW_LABEL_CATEGORIES = ['entrance', 'exit', 'reception', 'lift', 'stairs'];
+
+export function floorPointToSite(point, origin, ppm) {
+  return [origin.x + point[0] / ppm, origin.y + point[1] / ppm];
+}
+
+export function buildGroundFloorPreview(buildingId, footprintPoints = [], bundle) {
+  if (!buildingId || !footprintPoints?.length || !bundle?.floors?.length) return null;
+  const bFloors = bundle.floors.filter((f) => f.building_id === buildingId);
+  if (!bFloors.length) return null;
+  const floor =
+    bFloors.find((f) => f.level === 0) ||
+    [...bFloors].sort((a, b) => Math.abs(a.level) - Math.abs(b.level) || b.level - a.level)[0];
+  if (!floor) return null;
+
+  const bounds = getFootprintBounds(footprintPoints);
+  if (!bounds) return null;
+  const origin = { x: bounds.minX, y: bounds.minY };
+  const ppm = floor.real_width_m > 0 ? (floor.map_width || 1920) / floor.real_width_m : DEFAULT_FLOOR_PPM;
+
+  const rooms = (bundle.rooms || [])
+    .filter((r) => r.floor_id === floor.id && r.shape_data?.length >= 6)
+    .map((r) => {
+      const pts = [];
+      let sx = 0, sy = 0;
+      const count = r.shape_data.length / 2;
+      for (let i = 0; i < r.shape_data.length; i += 2) {
+        const sp = floorPointToSite([r.shape_data[i], r.shape_data[i + 1]], origin, ppm);
+        pts.push(sp);
+        sx += sp[0];
+        sy += sp[1];
+      }
+      return {
+        id: r.id,
+        name: r.name,
+        category: r.category,
+        color: r.color,
+        points: pts,
+        center: [sx / count, sy / count],
+      };
+    });
+
+  const walls = (bundle.walls || [])
+    .filter((w) => w.floor_id === floor.id)
+    .map((w) => {
+      const [x1, y1] = floorPointToSite([w.x1, w.y1], origin, ppm);
+      const [x2, y2] = floorPointToSite([w.x2, w.y2], origin, ppm);
+      return {
+        id: w.id,
+        x1,
+        y1,
+        x2,
+        y2,
+        thickness: Math.max(0.15, (w.thickness || 12) / ppm),
+      };
+    });
+
+  const nodes = (bundle.nodes || [])
+    .filter((n) => n.floor_id === floor.id && ['entrance', 'lift', 'elevator', 'stairs'].includes(n.type))
+    .map((n) => {
+      const [x, y] = floorPointToSite([n.x, n.y], origin, ppm);
+      const category = n.type === 'elevator' ? 'lift' : n.type;
+      const fallback = { entrance: 'Entrance', lift: 'Lift', stairs: 'Stairs' }[category];
+      return {
+        id: n.id,
+        x,
+        y,
+        category,
+        label: n.label || fallback,
+      };
+    });
+
+  return { floor, rooms, walls, nodes };
+}
 
 export function getFootprintBounds(points = []) {
   if (!points.length) return null;

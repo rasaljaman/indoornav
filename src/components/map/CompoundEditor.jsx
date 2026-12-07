@@ -2,7 +2,16 @@ import { useState } from 'react';
 import { Check, Pencil, Plus, Undo2, Redo2 } from 'lucide-react';
 import CompoundMap from './CompoundMap';
 import { snapToWalkway, featureTypes, isWalkway } from '../../lib/compound';
+import { DEFAULT_PREVIEW_LABEL_CATEGORIES } from '../../lib/buildingFootprint';
+import { CATEGORY_LABELS } from '../../lib/theme';
 import { supabase } from '../../lib/supabase';
+
+const PREVIEW_LABEL_KEYS = [
+  'entrance', 'exit', 'reception', 'lift', 'stairs',
+  'hall', 'room', 'office', 'washroom', 'clinic',
+  'shop', 'cafeteria', 'library', 'lab', 'classroom',
+  'meeting', 'storage', 'other',
+];
 
 export default function CompoundEditor({ compound, bundle, onBuilding, refresh, run, busy }) {
   const features = bundle.features.filter((f) => f.compound_id === compound.id);
@@ -13,7 +22,26 @@ export default function CompoundEditor({ compound, bundle, onBuilding, refresh, 
   const [access, setAccess] = useState(false);
   const [snap, setSnap] = useState(true);
   const [labels, setLabels] = useState(true);
+  const [previewLabels, setPreviewLabels] = useState(
+    () => compound.preview_label_categories || DEFAULT_PREVIEW_LABEL_CATEGORIES,
+  );
   const [message, setMessage] = useState('');
+
+  async function togglePreviewLabel(cat) {
+    const next = previewLabels.includes(cat)
+      ? previewLabels.filter((c) => c !== cat)
+      : [...previewLabels, cat];
+    setPreviewLabels(next);
+    try {
+      await supabase
+        .from('compounds')
+        .update({ preview_label_categories: next })
+        .eq('id', compound.id)
+        .throwOnError();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
   const focus = features.find((f) => f.id === selected);
   const paths = features.filter((f) => isWalkway(f.kind) && f.id !== edit?.id);
   const available = bundle.buildings.filter(
@@ -372,10 +400,29 @@ export default function CompoundEditor({ compound, bundle, onBuilding, refresh, 
           <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} />{' '}
           Show place names
         </label>
+        <details style={{ marginTop: '6px' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}>
+            Building preview labels ({previewLabels.length})
+          </summary>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 8px', marginTop: '8px' }}>
+            {PREVIEW_LABEL_KEYS.map((cat) => (
+              <label key={cat} className="atlas-check" style={{ fontSize: '0.78rem' }}>
+                <input
+                  type="checkbox"
+                  checked={previewLabels.includes(cat)}
+                  onChange={() => togglePreviewLabel(cat)}
+                />{' '}
+                {CATEGORY_LABELS[cat] || cat}
+              </label>
+            ))}
+          </div>
+        </details>
       </aside>
       <CompoundMap
         compound={compound}
         features={features}
+        bundle={bundle}
+        previewLabelCategories={previewLabels}
         selected={selected}
         onSelect={(f) => {
           setSelected(f.id);

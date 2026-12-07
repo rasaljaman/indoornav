@@ -8,6 +8,8 @@ import {
   findFloorBelow,
   seedVerticalShafts,
   ensureShaftWaypoints,
+  buildGroundFloorPreview,
+  DEFAULT_PREVIEW_LABEL_CATEGORIES,
 } from '../src/lib/buildingFootprint.js';
 
 test('footprintToPerimeterWalls creates one editable wall per building side in floor pixels', () => {
@@ -93,4 +95,31 @@ test('ensureShaftWaypoints auto-places lift at center and stairs at nearby door 
   assert.deepEqual(res.nodes[1], { id: 'auto-2', x: 340, y: 200, type: 'stairs', label: 'Stairs 1' });
   assert.equal(res.rooms[0].access_node_id, 'auto-1');
   assert.equal(res.rooms[1].access_node_id, 'auto-2');
+});
+
+test('buildGroundFloorPreview maps ground-floor walls, rooms, and key waypoints into site metres', () => {
+  const footprint = [[10, 20], [20, 20], [20, 30], [10, 30]];
+  const bundle = {
+    floors: [
+      { id: 'f1', building_id: 'b1', level: 1, name: 'First' },
+      { id: 'f0', building_id: 'b1', level: 0, name: 'Ground' },
+    ],
+    rooms: [
+      { id: 'r1', floor_id: 'f0', name: 'Reception', category: 'reception', shape_data: [0, 0, 80, 0, 80, 80, 0, 80] },
+    ],
+    walls: [
+      { id: 'w1', floor_id: 'f0', x1: 0, y1: 0, x2: 400, y2: 0, thickness: 12 },
+    ],
+    nodes: [
+      { id: 'n1', floor_id: 'f0', x: 200, y: 0, type: 'entrance', label: 'Main Entry' },
+    ],
+  };
+  const preview = buildGroundFloorPreview('b1', footprint, bundle);
+  assert.equal(preview.floor.id, 'f0');
+  assert.deepEqual(preview.walls[0].x1, 10);
+  assert.deepEqual(preview.walls[0].x2, 20);
+  assert.deepEqual(preview.rooms[0].center, [11, 21]);
+  assert.deepEqual(preview.nodes[0], { id: 'n1', x: 15, y: 20, category: 'entrance', label: 'Main Entry' });
+  assert.ok(DEFAULT_PREVIEW_LABEL_CATEGORIES.includes('reception'));
+  assert.ok(DEFAULT_PREVIEW_LABEL_CATEGORIES.includes('entrance'));
 });
