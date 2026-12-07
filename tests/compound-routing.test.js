@@ -141,3 +141,33 @@ test('an entrance and a branch can join the middle of a footpath', () => {
   const route = routeVenue(venue, venue.places.find(p => p.id === 'side'), venue.places.find(p => p.id === 'stop'));
   assert.equal(route.floorSegments[0].metres, 50);
 });
+
+test('supports both stairs and lift routes and respects avoidStairs and avoidLift independently', () => {
+  const withLift = makeVenue({
+    ...bundle,
+    nodes: [
+      ...bundle.nodes,
+      { id: 'lift-a', floor_id: 'ground', type: 'lift', x: 12, y: 5 },
+      { id: 'lift-b', floor_id: 'upper', type: 'lift', x: 22, y: 5 },
+    ],
+    edges: [
+      ...bundle.edges,
+      { from_node: 'in', to_node: 'lift-a', weight: 2 },
+      { from_node: 'lift-b', to_node: 'gym-door', weight: 2 },
+    ],
+    floorConnectors: [
+      ...bundle.floorConnectors,
+      { node_a: 'lift-a', node_b: 'lift-b', type: 'lift', weight: 15 },
+    ],
+  });
+  const start = withLift.places.find((p) => p.id === 'parking');
+  const end = withLift.places.find((p) => p.id === 'room');
+
+  const viaLift = routeVenue(withLift, start, end, { avoidStairs: true, avoidLift: false });
+  assert.deepEqual(viaLift.connectorsUsed.map((c) => c.type), ['entrance', 'lift']);
+
+  const viaStairs = routeVenue(withLift, start, end, { avoidStairs: false, avoidLift: true });
+  assert.deepEqual(viaStairs.connectorsUsed.map((c) => c.type), ['entrance', 'stairs']);
+
+  assert.equal(routeVenue(withLift, start, end, { avoidStairs: true, avoidLift: true }), null);
+});

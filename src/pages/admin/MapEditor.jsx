@@ -162,7 +162,7 @@ function FloorEditor() {
 
       const belowFloor = findFloorBelow(levels, fl.floor);
       const belowFl = belowFloor ? getFloorDataFromOrgData(bundle, belowFloor.id) : null;
-      setBelowFloorData(belowFl ? { floor: belowFloor, walls: belowFl.walls, rooms: belowFl.rooms } : null);
+      setBelowFloorData(belowFl ? { floor: belowFloor, walls: belowFl.walls, rooms: belowFl.rooms, nodes: belowFl.nodes } : null);
 
       const isBrandNewFloor =
         fl.walls.length === 0 &&
@@ -700,7 +700,21 @@ function FloorEditor() {
       }
       const {data:revision} = await supabase.rpc('save_floor_plan',{p_floor:floorId,p_revision:floorData.map_revision,p_map:map,p_removed:removed}).throwOnError();
       const nodeIdSet = new Set(nodes.map((n) => n.id));
-      const toLink = pendingShaftConnectors.filter(
+      const candidateLinks = [...pendingShaftConnectors];
+      if (belowFloorData?.nodes?.length) {
+        const belowShafts = belowFloorData.nodes.filter((n) => ['stairs', 'lift', 'elevator'].includes(n.type));
+        for (const n of nodes) {
+          if (!['stairs', 'lift', 'elevator'].includes(n.type)) continue;
+          const nKind = n.type === 'elevator' ? 'lift' : n.type;
+          const match = belowShafts.find(
+            (bn) => (bn.type === 'elevator' ? 'lift' : bn.type) === nKind && Math.hypot(bn.x - n.x, bn.y - n.y) <= 20,
+          );
+          if (match && !candidateLinks.some((c) => c.belowNodeId === match.id && c.newNodeId === n.id)) {
+            candidateLinks.push({ belowNodeId: match.id, newNodeId: n.id, type: nKind });
+          }
+        }
+      }
+      const toLink = candidateLinks.filter(
         (c) =>
           nodeIdSet.has(c.newNodeId) &&
           !floorConnectors.some(

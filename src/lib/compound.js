@@ -231,8 +231,10 @@ export function pinOnNetwork(venue, layer, point, radius) {
   return best;
 }
 
-export function routeVenue(venue, from, to, stepFree = false) {
+export function routeVenue(venue, from, to, options = false) {
   if (!from?.nodeId || !to?.nodeId) return null;
+  const avoidStairs = typeof options === 'boolean' ? options : Boolean(options?.avoidStairs);
+  const avoidLift = typeof options === 'boolean' ? false : Boolean(options?.avoidLift);
   const nodes = [...venue.nodes],
     edges = [...venue.edges];
   for (const p of [from, to]) {
@@ -249,10 +251,11 @@ export function routeVenue(venue, from, to, stepFree = false) {
       to_node: to.nodeId,
       weight: Math.abs(from.t - to.t) * from.edge.weight,
     });
-  const connectors = stepFree
-    ? venue.connectors.filter((c) => c.type !== 'stairs')
-    : venue.connectors;
-  const walkableNodes = stepFree ? nodes.filter((n) => n.type !== 'stairs') : nodes;
+  const isBlocked = (type) =>
+    (avoidStairs && type === 'stairs') ||
+    (avoidLift && (type === 'lift' || type === 'elevator'));
+  const connectors = venue.connectors.filter((c) => !isBlocked(c.type));
+  const walkableNodes = nodes.filter((n) => !isBlocked(n.type));
   const route = findMultiFloorPath({
     startId: from.nodeId,
     endId: to.nodeId,

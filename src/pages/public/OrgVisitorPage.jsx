@@ -48,7 +48,9 @@ function VenueView({ slug }) {
     [selected, setSelected] = useState(null),
     [from, setFrom] = useState(null),
     [to, setTo] = useState(null);
-  const [stepFree, setStepFree] = useState(false),
+  const [avoidStairs, setAvoidStairs] = useState(false),
+    [avoidLift, setAvoidLift] = useState(false),
+    [routeMode, setRouteMode] = useState('auto'),
     [scanner, setScanner] = useState(false),
     [notice, setNotice] = useState('');
   const [anchor, setAnchor] = useState(null),
@@ -142,13 +144,35 @@ function VenueView({ slug }) {
     () => (data && floor ? getFloorDataFromOrgData(data, floor.id) : null),
     [data, floor],
   );
-  const route = useMemo(
-    () => (venue ? routeVenue(venue, from, to, stepFree) : null),
-    [venue, from, to, stepFree],
+  const stairsRoute = useMemo(
+    () => (venue && !avoidStairs ? routeVenue(venue, from, to, { avoidStairs: false, avoidLift: true }) : null),
+    [venue, from, to, avoidStairs],
   );
-  const routeMetres = route?.floorSegments.length && route.floorSegments.every(s => Number.isFinite(s.metres))
-    ? route.floorSegments.reduce((sum, segment) => sum + segment.metres, 0)
-    : null;
+  const liftRoute = useMemo(
+    () => (venue && !avoidLift ? routeVenue(venue, from, to, { avoidStairs: true, avoidLift: false }) : null),
+    [venue, from, to, avoidLift],
+  );
+  const defaultRoute = useMemo(
+    () => (venue ? routeVenue(venue, from, to, { avoidStairs, avoidLift }) : null),
+    [venue, from, to, avoidStairs, avoidLift],
+  );
+  const hasBothVerticalOptions =
+    !avoidStairs &&
+    !avoidLift &&
+    Boolean(stairsRoute?.connectorsUsed?.some((c) => c.type === 'stairs')) &&
+    Boolean(liftRoute?.connectorsUsed?.some((c) => c.type === 'lift' || c.type === 'elevator'));
+  const route = useMemo(() => {
+    if (avoidStairs && !avoidLift) return liftRoute || defaultRoute;
+    if (avoidLift && !avoidStairs) return stairsRoute || defaultRoute;
+    if (hasBothVerticalOptions && routeMode === 'lift') return liftRoute;
+    if (hasBothVerticalOptions && routeMode === 'stairs') return stairsRoute;
+    return defaultRoute;
+  }, [avoidStairs, avoidLift, hasBothVerticalOptions, routeMode, liftRoute, stairsRoute, defaultRoute]);
+  const totalRouteMetres = (r) =>
+    r?.floorSegments?.length && r.floorSegments.every((s) => Number.isFinite(s.metres))
+      ? r.floorSegments.reduce((sum, segment) => sum + segment.metres, 0)
+      : null;
+  const routeMetres = totalRouteMetres(route);
   const [sectionIndex, setSectionIndex] = useState(0);
   const segment =
     route?.floorSegments[sectionIndex]?.floorId === layer
@@ -543,14 +567,48 @@ function VenueView({ slug }) {
                 </button>
               </div>
               {routeMetres !== null && <p className="route-distance"><Route size={16} /><strong>{routeMetres} m</strong> of mapped paths</p>}
-              <label className="atlas-check">
-                <input
-                  type="checkbox"
-                  checked={stepFree}
-                  onChange={(e) => setStepFree(e.target.checked)}
-                />{' '}
-                Avoid stairs
-              </label>
+              <div className="atlas-row">
+                <label className="atlas-check">
+                  <input
+                    type="checkbox"
+                    checked={avoidStairs}
+                    onChange={(e) => {
+                      setAvoidStairs(e.target.checked);
+                      if (e.target.checked) setRouteMode('auto');
+                    }}
+                  />{' '}
+                  Avoid stairs
+                </label>
+                <label className="atlas-check">
+                  <input
+                    type="checkbox"
+                    checked={avoidLift}
+                    onChange={(e) => {
+                      setAvoidLift(e.target.checked);
+                      if (e.target.checked) setRouteMode('auto');
+                    }}
+                  />{' '}
+                  Avoid lift
+                </label>
+              </div>
+              {hasBothVerticalOptions && (
+                <div className="atlas-row">
+                  <button
+                    type="button"
+                    aria-pressed={route === stairsRoute}
+                    onClick={() => setRouteMode('stairs')}
+                  >
+                    Via Stairs{totalRouteMetres(stairsRoute) !== null ? ` · ${totalRouteMetres(stairsRoute)} m` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={route === liftRoute}
+                    onClick={() => setRouteMode('lift')}
+                  >
+                    Via Lift{totalRouteMetres(liftRoute) !== null ? ` · ${totalRouteMetres(liftRoute)} m` : ''}
+                  </button>
+                </div>
+              )}
               <p role="status">
                 {arrival
                   ? 'You have reached your destination.'
