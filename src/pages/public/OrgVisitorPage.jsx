@@ -26,6 +26,7 @@ import {
   routeVenue,
 } from '../../lib/compound';
 import { PositionTracker, mapBearing } from '../../lib/positioning';
+import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -82,7 +83,10 @@ function VenueView({ slug }) {
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
   const anchorLevel = venue?.levels.find(level => level.id === anchor?.floor_id);
   const anchorScale = anchorLevel?.id.startsWith('grounds/')
-    ? 1 : anchorLevel?.map_width / anchorLevel?.real_width_m;
+    ? 1
+    : anchorLevel?.real_width_m > 0
+      ? anchorLevel.map_width / anchorLevel.real_width_m
+      : DEFAULT_FLOOR_PPM;
   const measured = Number.isFinite(anchorScale) && anchorScale > 0;
   const anchorAt = useCallback((n, place) => {
     setAnchor({...n});
@@ -464,7 +468,7 @@ function VenueView({ slug }) {
               alternatePath={altSegment?.nodeIds || EMPTY}
               liveLocation={live?.floor_id === layer ? live : null}
               walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
-              pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : null}
+              pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : DEFAULT_FLOOR_PPM}
               currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
               target={
                 selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null

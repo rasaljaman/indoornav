@@ -438,7 +438,7 @@ export class PositionTracker {
     }
     if (dt > 0.35 || dt < 0) this.peakTime = null;
     // Hysteresis: accept a gentle rise only after it falls again, once per footfall.
-    const riseThreshold = 0.48;
+    const riseThreshold = 0.35;
     if (
       this.peakTime === null &&
       signal >= riseThreshold &&
@@ -449,7 +449,7 @@ export class PositionTracker {
     if (this.peakTime !== null) {
       const age = now - this.peakTime;
       if (age > 380) this.peakTime = null;
-      else if (signal <= 0.25) {
+      else if (signal <= 0.18) {
         this.peakTime = null;
         // At 50–60 Hz a brief heel strike can rise and release on consecutive samples.
         if (age >= 12) this.recordStep(now);
@@ -466,7 +466,7 @@ export class PositionTracker {
     const best = (from, choices) =>
       choices.reduce((winner, to) => {
         const alignment = score(from, to);
-        return alignment > 0.57 && (!winner || alignment > winner.alignment)
+        return alignment > 0.45 && (!winner || alignment > winner.alignment)
           ? { to, alignment }
           : winner;
       }, null);

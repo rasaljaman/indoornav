@@ -72,13 +72,26 @@ export function snapToWalkway(point, walkways, radius) {
 // becomes walkable only if the mapper places a vertex at that intersection.
 function addOutdoorGraph(features, nodes, edges) {
   const anchors = new Map();
+  const walkwaysByCompound = new Map();
+  for (const f of features) {
+    if (!isWalkway(f.kind)) continue;
+    if (!walkwaysByCompound.has(f.compound_id)) walkwaysByCompound.set(f.compound_id, []);
+    walkwaysByCompound.get(f.compound_id).push(f);
+  }
+  const resolvedAccess = new Map();
   for (const f of features) {
     if (!anchors.has(f.compound_id)) anchors.set(f.compound_id, new Map());
-    const points = isWalkway(f.kind)
-      ? f.points
-      : [f.access_point || (featureTypes[f.kind]?.shape === 'point' && f.points[0])].filter(
-          Boolean,
-        );
+    let accessPt = f.access_point || (featureTypes[f.kind]?.shape === 'point' && f.points[0]);
+    if (
+      !f.access_point &&
+      (f.kind === 'entrance' || f.kind === 'gate') &&
+      f.points?.[0]
+    ) {
+      const snapped = snapToWalkway(f.points[0], walkwaysByCompound.get(f.compound_id) || [], 4);
+      if (snapped) accessPt = snapped;
+    }
+    if (accessPt) resolvedAccess.set(f.id, accessPt);
+    const points = isWalkway(f.kind) ? f.points : [accessPt].filter(Boolean);
     for (const p of points) anchors.get(f.compound_id).set(outsideId(f.compound_id, p), p);
   }
   for (const f of features.filter((f) => isWalkway(f.kind))) {
@@ -109,6 +122,7 @@ function addOutdoorGraph(features, nodes, edges) {
         });
     }
   }
+  return resolvedAccess;
 }
 
 export function makeVenue(bundle) {
@@ -125,11 +139,11 @@ export function makeVenue(bundle) {
   const connectors = [...(bundle.floorConnectors || [])];
   const places = [];
   const buildingName = (id) => buildings.find((b) => b.id === id)?.name || 'Building';
-  addOutdoorGraph(features, nodes, edges);
+  const resolvedAccess = addOutdoorGraph(features, nodes, edges);
   for (const f of features) {
     const info = featureTypes[f.kind];
     if (!info) continue;
-    const access = f.access_point || (info.shape !== 'area' && f.points[0]);
+    const access = resolvedAccess.get(f.id) || f.access_point || (info.shape !== 'area' && f.points[0]);
     let nodeId = access && outsideId(f.compound_id, access);
     if (!nodes.has(nodeId)) nodeId = null;
     if (f.kind === 'entrance' && nodeId && nodes.has(f.entrance_node_id)) {
