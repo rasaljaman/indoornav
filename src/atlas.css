@@ -219,7 +219,7 @@
   .visitor-map-stage .atlas-zoom {
     left: 12px;
     right: auto;
-    bottom: 12px;
+    bottom: 88px;
   }
   .visitor-map-stage .atlas-size {
     left: 12px;
@@ -622,7 +622,8 @@
   .atlas-visitor .atlas-bar > label { flex-direction: column; align-items: start; gap: 2px; }
   .atlas-visitor .atlas-bar select { padding: 6px 7px; max-width: 43vw; }
   .venue-layout { display: block; border: none; border-radius: 0; }
-  .venue-map .atlas-canvas > svg,.visitor-floor-canvas,.map-awaiting { height: clamp(280px,44dvh,480px); min-height: 0; }
+  .venue-map .atlas-canvas > svg,.map-awaiting { height: clamp(280px,44dvh,480px); min-height: 0; }
+  .visitor-map-stage .visitor-floor-canvas { height: 100%; min-height: 0; }
   .venue-sheet { padding: 13px 17px 26px; margin-top: -12px; max-height: none; border-radius: 19px 19px 0 0; box-shadow: 0 -4px 16px #25365815; background: white; }
   .venue-sheet::before { content: ''; display: block; margin: -3px auto 14px; width: 36px; height: 4px; border-radius: 5px; background: #d1dae4; }
   .venue-map .atlas-zoom,.venue-map .atlas-size { bottom: 22px; }

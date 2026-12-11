@@ -375,7 +375,7 @@ export default function VisitorMap({
   const wedgeRotation = (displayPos?.heading ?? 0) - 120;
 
   return (
-    <div ref={containerRef} className="visitor-floor-canvas w-full overflow-hidden relative" style={{ background: THEME.background }}>
+    <div ref={containerRef} className="visitor-floor-canvas w-full h-full overflow-hidden relative" style={{ background: THEME.background }}>
       <Stage
         ref={stageRef}
         onClick={event=>{if(event.target === event.target.getStage()) onPickPoint?.(event.target.getRelativePointerPosition());}}

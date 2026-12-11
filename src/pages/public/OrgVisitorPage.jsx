@@ -94,6 +94,8 @@ function VenueView({ slug }) {
   const [searchGroup, setSearchGroup] = useState('All');
   const [alignment, setAlignment] = useState(null);
   const [sheetState, setSheetState] = useState('default'); // 'peek' | 'default' | 'expanded'
+  const [sheetDragHeight, setSheetDragHeight] = useState(null);
+  const sheetDragRef = useRef(null);
   const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
 
@@ -1435,38 +1437,104 @@ function VenueView({ slug }) {
         </aside>
       </div>
 
-      {/* MOBILE NON-MODAL 3-STATE COLLAPSIBLE BOTTOM ROUTE SHEET */}
+      {/* MOBILE NON-MODAL 3-STATE DRAGGABLE BOTTOM ROUTE SHEET OVERLAY */}
       <section
-        className={`lg:hidden relative z-30 bg-white rounded-t-3xl border-t border-light-outline-variant shadow-[0_-8px_28px_rgba(26,28,27,0.12)] px-4 pt-1.5 pb-4 flex flex-col gap-2 transition-all ${
+        style={
+          sheetDragHeight != null
+            ? { height: `${sheetDragHeight}px`, transition: 'none' }
+            : undefined
+        }
+        className={`lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white rounded-t-3xl border-t border-light-outline-variant shadow-[0_-8px_28px_rgba(26,28,27,0.14)] px-4 pt-1.5 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2 transition-[height] duration-200 ease-out ${
           sheetState === 'peek'
-            ? 'max-h-[76px] overflow-hidden'
+            ? 'h-[76px] overflow-hidden'
             : sheetState === 'expanded'
-              ? 'max-h-[68dvh] overflow-y-auto'
-              : 'max-h-[44dvh] overflow-y-auto'
+              ? 'h-[74dvh]'
+              : 'h-[44dvh]'
         }`}
       >
-        <button
-          type="button"
-          aria-label="Toggle route sheet height"
-          onClick={() =>
-            setSheetState((s) => (s === 'peek' ? 'default' : s === 'default' ? 'expanded' : 'peek'))
-          }
-          className="w-full flex flex-col items-center gap-1 py-1 shrink-0 cursor-pointer"
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Drag or tap to resize route sheet"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setSheetState((s) => (s === 'peek' ? 'default' : s === 'default' ? 'expanded' : 'peek'));
+            }
+          }}
+          onPointerDown={(e) => {
+            const section = e.currentTarget.parentElement;
+            if (!section) return;
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            sheetDragRef.current = {
+              pointerId: e.pointerId,
+              startY: e.clientY,
+              startHeight: section.getBoundingClientRect().height,
+              moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const drag = sheetDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            const deltaY = drag.startY - e.clientY;
+            if (Math.abs(deltaY) > 6) drag.moved = true;
+            if (!drag.moved) return;
+            const maxH = Math.round(window.innerHeight * 0.78);
+            const nextH = Math.max(76, Math.min(maxH, Math.round(drag.startHeight + deltaY)));
+            setSheetDragHeight(nextH);
+          }}
+          onPointerUp={(e) => {
+            const drag = sheetDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            e.currentTarget.releasePointerCapture?.(e.pointerId);
+            sheetDragRef.current = null;
+            if (!drag.moved) {
+              setSheetDragHeight(null);
+              setSheetState((s) => (s === 'peek' ? 'default' : s === 'default' ? 'expanded' : 'peek'));
+              return;
+            }
+            const deltaY = drag.startY - e.clientY;
+            const vh = window.innerHeight || 844;
+            const finalH = sheetDragHeight ?? drag.startHeight;
+            setSheetDragHeight(null);
+            if (deltaY > 28) {
+              setSheetState(finalH > vh * 0.56 ? 'expanded' : 'default');
+            } else if (deltaY < -28) {
+              setSheetState(finalH < vh * 0.28 ? 'peek' : 'default');
+            } else if (finalH < vh * 0.22) {
+              setSheetState('peek');
+            } else if (finalH > vh * 0.58) {
+              setSheetState('expanded');
+            } else {
+              setSheetState('default');
+            }
+          }}
+          onPointerCancel={() => {
+            sheetDragRef.current = null;
+            setSheetDragHeight(null);
+          }}
+          className="w-full flex flex-col items-center gap-1.5 py-1.5 shrink-0 cursor-grab active:cursor-grabbing touch-none select-none"
         >
-          <span className="w-10 h-1 rounded-full bg-light-outline-variant" />
+          <span className="w-10 h-1.5 rounded-full bg-light-outline-variant" />
           {sheetState === 'peek' && (
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface">
-              <ChevronUp size={14} className="text-light-primary" />
-              {from || to
-                ? `${from?.name || 'Start'} → ${to?.name || 'Destination'}${routeMetres ? ` · ${routeMetres} m` : ''}`
-                : building
-                  ? `${building.name} · ${floor?.name}`
-                  : `${data.org.name} · Tap to explore places`}
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface truncate max-w-full">
+              <ChevronUp size={14} className="text-light-primary shrink-0" />
+              <span className="truncate">
+                {from || to
+                  ? `${from?.name || 'Start'} → ${to?.name || 'Destination'}${routeMetres ? ` · ${routeMetres} m` : ''}`
+                  : building
+                    ? `${building.name} · ${floor?.name}`
+                    : `${data.org.name} · Drag up for directions`}
+              </span>
             </span>
           )}
-        </button>
+        </div>
 
-        {sheetState !== 'peek' && renderPanelBody()}
+        {(sheetState !== 'peek' || sheetDragHeight > 96) && (
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-1">
+            {renderPanelBody()}
+          </div>
+        )}
       </section>
     </div>
   );
