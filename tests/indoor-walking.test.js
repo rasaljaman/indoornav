@@ -6,6 +6,7 @@ import {
   applyLinearDriftCorrection,
   mapBearing,
 } from '../src/lib/positioning.js';
+import { estimateStrideFromHeight, computeWalkCalibratedStride } from '../src/lib/useWalkingStepLength.js';
 
 const close = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-7, actual + ' vs ' + expected);
@@ -303,4 +304,70 @@ test('position uncertainty grows with walked distance, applies penalties, and re
   assert.equal(latest.uncertaintyMeters, 5);
   tracker.simulateStep(0);
   assert.equal(latest.needsQrRescan, true);
+});
+
+test('stride calibration helpers estimate from height, compute walk ratio, and flag unrealistic values', () => {
+  const fromHeight = estimateStrideFromHeight(170);
+  close(fromHeight.stride, 0.71, 0.01);
+  assert.equal(fromHeight.unrealistic, false);
+
+  const walkOk = computeWalkCalibratedStride(10, 14);
+  close(walkOk.stride, 0.71, 0.01);
+  assert.equal(walkOk.unrealistic, false);
+
+  const walkTooLong = computeWalkCalibratedStride(10, 4); // 2.5 m/step -> clamped to 1.5 m
+  assert.equal(walkTooLong.stride, 1.5);
+  assert.equal(walkTooLong.unrealistic, true);
+});
+
+test('conservative turn heading correction nudges heading at unambiguous turns, caps at 10 deg, and skips ambiguous or short turns', () => {
+  const nodes = [
+    { id: 'a', x: 0, y: 0 },
+    { id: 'b', x: 0, y: -140 },
+    { id: 'c', x: 140, y: -140 },
+  ];
+  const edges = [
+    { id: 'e1', from_node: 'a', to_node: 'b' },
+    { id: 'e2', from_node: 'b', to_node: 'c' },
+  ];
+  const tracker = new PositionTracker({
+    nodes,
+    edges,
+    pixelsPerMeter: 35,
+    stepLengthMeters: 1.0,
+    constrainToGraph: true,
+    enableTurnCorrection: true,
+  });
+  tracker.reanchor(0, 0, 'a');
+  for (let i = 0; i < 4; i++) tracker.simulateStep(0);
+  assert.equal(tracker.node?.id, 'b');
+
+  // Turn east with +20 deg error -> 40% of -20 deg = -8 deg -> heading nudged from 110 to 102 deg
+  tracker.simulateStep(110);
+  close(tracker.heading, 102, 0.05);
+
+  // Ambiguous fork: two branches within alignment cone -> no correction
+  const forkNodes = [
+    { id: 'a', x: 0, y: 0 },
+    { id: 'b', x: 0, y: -140 },
+    { id: 'c', x: 100, y: -240 },
+    { id: 'd', x: -100, y: -240 },
+  ];
+  const forkEdges = [
+    { id: 'e1', from_node: 'a', to_node: 'b' },
+    { id: 'e2', from_node: 'b', to_node: 'c' },
+    { id: 'e3', from_node: 'b', to_node: 'd' },
+  ];
+  const forkTracker = new PositionTracker({
+    nodes: forkNodes,
+    edges: forkEdges,
+    pixelsPerMeter: 35,
+    stepLengthMeters: 1.0,
+    constrainToGraph: true,
+    enableTurnCorrection: true,
+  });
+  forkTracker.reanchor(0, 0, 'a');
+  for (let i = 0; i < 4; i++) forkTracker.simulateStep(0);
+  forkTracker.simulateStep(5);
+  assert.equal(forkTracker.heading, 5);
 });

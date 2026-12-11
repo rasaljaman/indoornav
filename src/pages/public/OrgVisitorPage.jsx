@@ -1,6 +1,10 @@
 import WalkReadings from '../../components/map/WalkReadings';
 import { useWalkingScreen } from '../../lib/useWalkingScreen';
-import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
+import {
+  useWalkingStepLength,
+  estimateStrideFromHeight,
+  computeWalkCalibratedStride,
+} from '../../lib/useWalkingStepLength';
 import WalkCalibration from '../../components/map/WalkCalibration';
 import PhoneMotionCheck from '../../components/map/PhoneMotionCheck';
 import { BrandLogo } from '../../components/ui/BrandMark';
@@ -73,6 +77,10 @@ export default function OrgVisitorPage() {
 function VenueView({ slug }) {
   const [params] = useSearchParams();
   const loc = params.get('loc');
+  const debugMode = params.get('debug') === '1';
+  const turnCorrectionEnabled = params.get('turnCorrection') !== '0';
+  const [debugCheckpoints, setDebugCheckpoints] = useState([]);
+  const [debugCopied, setDebugCopied] = useState(false);
   const [data, setData] = useState(null);
   const [layer, setLayer] = useState(null);
   const [error, setError] = useState('');
@@ -97,7 +105,17 @@ function VenueView({ slug }) {
   const [sheetDragHeight, setSheetDragHeight] = useState(null);
   const sheetDragRef = useRef(null);
   const [stride, setStride] = useWalkingStepLength();
+  const [calMode, setCalMode] = useState('height'); // 'height' | 'walk'
+  const [calHeightCm, setCalHeightCm] = useState('170');
+  const [calDistanceM, setCalDistanceM] = useState('10');
+  const [calWalkActive, setCalWalkActive] = useState(false);
+  const [calWalkSteps, setCalWalkSteps] = useState(0);
+  const [calNote, setCalNote] = useState('');
+  const calTrackerRef = useRef(null);
+  const calStartStepsRef = useRef(0);
   const tracker = useRef(null);
+
+  useEffect(() => () => calTrackerRef.current?.stop(), []);
 
   useWalkingScreen(tracking && live?.status !== 'paused');
   useEffect(() => listenNetworkStatus(setOnline), []);
@@ -170,6 +188,7 @@ function VenueView({ slug }) {
       edges: venue.edges,
       pixelsPerMeter: measured ? anchorScale : 1,
       scaleMeasured: anchorHasMeasuredScale,
+      enableTurnCorrection: turnCorrectionEnabled,
     });
     tracker.current = t;
     const unsub = t.onUpdate((p) => setLive({ ...p, floor_id: anchor.floor_id }));
@@ -180,7 +199,7 @@ function VenueView({ slug }) {
       unsub();
       tracker.current = null;
     };
-  }, [anchor, venue, anchorScale, measured, anchorHasMeasuredScale]);
+  }, [anchor, venue, anchorScale, measured, anchorHasMeasuredScale, turnCorrectionEnabled]);
 
   useEffect(() => {
     tracker.current?.setStepLength(stride);
@@ -831,6 +850,149 @@ function VenueView({ slug }) {
                 </div>
               </div>
 
+              {/* Per-user Stride Calibration (Height preset or Known-distance walk) */}
+              <details className="rounded-lg bg-white border border-light-outline-variant p-2.5 text-xs">
+                <summary className="cursor-pointer font-semibold text-light-on-surface">
+                  Calibrate stride (Height / Walk)
+                </summary>
+                <div className="mt-2 flex flex-col gap-2">
+                  <div className="inline-flex p-0.5 rounded-lg bg-light-surface-container-low border border-light-outline-variant w-fit">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCalMode('height');
+                        setCalNote('');
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        calMode === 'height' ? 'bg-light-primary text-white' : 'text-light-on-surface-variant'
+                      }`}
+                    >
+                      Height
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCalMode('walk');
+                        setCalNote('');
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        calMode === 'walk' ? 'bg-light-primary text-white' : 'text-light-on-surface-variant'
+                      }`}
+                    >
+                      Walk distance
+                    </button>
+                  </div>
+
+                  {calMode === 'height' ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="80"
+                        max="250"
+                        aria-label="Height in cm"
+                        value={calHeightCm}
+                        onChange={(e) => setCalHeightCm(e.target.value)}
+                        className="w-24 min-h-[34px] px-2 rounded-lg bg-light-surface-container-low border border-light-outline-variant font-mono text-xs"
+                        placeholder="cm"
+                      />
+                      <span className="text-[11px] text-light-on-surface-variant">cm</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = estimateStrideFromHeight(calHeightCm);
+                          if (res.stride !== null) setStride(res.stride);
+                          setCalNote(res.note || `Set stride to ${res.stride.toFixed(2)} m.`);
+                        }}
+                        className="ml-auto min-h-[34px] px-3 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          aria-label="Known walk distance in metres"
+                          value={calDistanceM}
+                          onChange={(e) => setCalDistanceM(e.target.value)}
+                          disabled={calWalkActive}
+                          className="w-20 min-h-[34px] px-2 rounded-lg bg-light-surface-container-low border border-light-outline-variant font-mono text-xs disabled:opacity-50"
+                        />
+                        <span className="text-[11px] text-light-on-surface-variant">m</span>
+                        {!calWalkActive ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setCalNote('');
+                              setCalWalkSteps(0);
+                              if (tracking && tracker.current) {
+                                calStartStepsRef.current = tracker.current.stepCount || 0;
+                                setCalWalkActive(true);
+                                return;
+                              }
+                              const perm = await PositionTracker.requestPermission();
+                              if (!perm.granted) {
+                                setCalNote('Allow motion access to calibrate by walking.');
+                                return;
+                              }
+                              const temp = new PositionTracker({ constrainToGraph: false });
+                              temp.reanchor(0, 0);
+                              temp.onUpdate((s) => setCalWalkSteps(s.stepCount || 0));
+                              temp.startWalk(0);
+                              calTrackerRef.current = temp;
+                              setCalWalkActive(true);
+                            }}
+                            className="ml-auto min-h-[34px] px-3 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Start walk
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              let stepsCounted = calWalkSteps;
+                              if (calTrackerRef.current) {
+                                stepsCounted = calTrackerRef.current.stepCount || 0;
+                                calTrackerRef.current.stop();
+                                calTrackerRef.current = null;
+                              } else if (tracker.current) {
+                                stepsCounted = Math.max(0, (tracker.current.stepCount || 0) - calStartStepsRef.current);
+                              }
+                              setCalWalkActive(false);
+                              const res = computeWalkCalibratedStride(calDistanceM, stepsCounted);
+                              if (res.stride !== null) setStride(res.stride);
+                              setCalNote(
+                                res.note || `Saved ${res.stride.toFixed(2)} m/step (${stepsCounted} steps).`,
+                              );
+                            }}
+                            className="ml-auto min-h-[34px] px-3 rounded-lg bg-light-secondary text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Stop &amp; save
+                          </button>
+                        )}
+                      </div>
+                      {calWalkActive && (
+                        <span className="font-mono text-[11px] text-light-primary">
+                          Counting steps:{' '}
+                          {calTrackerRef.current
+                            ? calWalkSteps
+                            : Math.max(0, (live?.stepCount || 0) - calStartStepsRef.current)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {calNote && (
+                    <p className="text-[11px] text-light-on-secondary-container bg-light-secondary-container/60 rounded-lg px-2 py-1">
+                      {calNote}
+                    </p>
+                  )}
+                </div>
+              </details>
+
               {!tracking && measured && walkingDirections.length > 0 && (
                 <details className="rounded-lg bg-white border border-light-outline-variant p-2.5">
                   <summary className="text-xs font-semibold text-light-on-surface cursor-pointer">
@@ -889,6 +1051,105 @@ function VenueView({ slug }) {
               </div>
             </div>
           </details>
+        )}
+
+        {debugMode && (
+          <section
+            aria-label="Field-test debug mode"
+            className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3 flex flex-col gap-2 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-light-on-surface-variant">
+                Field-Test Debug
+              </span>
+              <span className="font-mono text-[11px] text-light-on-surface-variant">
+                {debugCheckpoints.length} checkpoint{debugCheckpoints.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] text-light-on-surface">
+              <span>Steps: {live?.stepCount ?? 0}</span>
+              <span>Walked: {(live?.walkedMetres ?? 0).toFixed(2)} m</span>
+              <span>Stride: {stride.toFixed(2)} m</span>
+              <span>Uncertainty: {Number.isFinite(live?.uncertaintyMeters) ? `${live.uncertaintyMeters.toFixed(2)} m` : '—'}</span>
+              <span>Heading src: {live?.orientationSource || (live?.fixedHeading ? 'fixed' : 'none')}</span>
+              <span>Status: {live?.status || 'idle'}</span>
+              <span>Since QR anchor: {(live?.walkedSinceAnchorMetres ?? 0).toFixed(2)} m</span>
+              <span>Turn corr: {turnCorrectionEnabled ? 'ON' : 'OFF'}</span>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDebugCopied(false);
+                  setDebugCheckpoints((prev) => [
+                    ...prev,
+                    {
+                      checkpoint: prev.length + 1,
+                      timestamp: new Date().toISOString(),
+                      floorId: layer,
+                      x: Number((live?.x ?? anchor?.x ?? 0).toFixed(1)),
+                      y: Number((live?.y ?? anchor?.y ?? 0).toFixed(1)),
+                      stepCount: live?.stepCount ?? 0,
+                      walkedMetres: Number((live?.walkedMetres ?? 0).toFixed(2)),
+                      walkedSinceAnchorMetres: Number((live?.walkedSinceAnchorMetres ?? 0).toFixed(2)),
+                      stride: Number(stride.toFixed(2)),
+                      uncertaintyMeters: live?.uncertaintyMeters ?? null,
+                      heading: Number((live?.heading ?? 0).toFixed(1)),
+                      headingSource: live?.orientationSource || (live?.fixedHeading ? 'fixed' : 'none'),
+                      status: live?.status || 'idle',
+                    },
+                  ]);
+                }}
+                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Mark checkpoint
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const payload = JSON.stringify(
+                    {
+                      exportedAt: new Date().toISOString(),
+                      floorId: layer,
+                      current: {
+                        x: live?.x ?? anchor?.x ?? null,
+                        y: live?.y ?? anchor?.y ?? null,
+                        stepCount: live?.stepCount ?? 0,
+                        walkedMetres: live?.walkedMetres ?? 0,
+                        walkedSinceAnchorMetres: live?.walkedSinceAnchorMetres ?? 0,
+                        stride,
+                        uncertaintyMeters: live?.uncertaintyMeters ?? null,
+                        heading: live?.heading ?? null,
+                        headingSource: live?.orientationSource || (live?.fixedHeading ? 'fixed' : 'none'),
+                        status: live?.status || 'idle',
+                      },
+                      checkpoints: debugCheckpoints,
+                    },
+                    null,
+                    2,
+                  );
+                  try {
+                    await navigator.clipboard.writeText(payload);
+                    setDebugCopied(true);
+                  } catch {
+                    setNotice(payload);
+                  }
+                }}
+                className="min-h-[34px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+              >
+                {debugCopied ? 'Copied' : 'Copy log'}
+              </button>
+            </div>
+            {debugCheckpoints.length > 0 && (
+              <div className="max-h-24 overflow-y-auto border-t border-light-outline-variant pt-1.5 font-mono text-[10px] text-light-on-surface-variant space-y-0.5">
+                {debugCheckpoints.map((cp) => (
+                  <div key={cp.checkpoint}>
+                    #{cp.checkpoint} · {cp.walkedSinceAnchorMetres}m · ({cp.x},{cp.y}) · ±{cp.uncertaintyMeters ?? '—'}m · {cp.status}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
         {/* Building / Floor Quick Picker (shown when no active route/selection or on desktop) */}

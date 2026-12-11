@@ -85,6 +85,14 @@ export const CONFIDENCE_CONFIG = {
   rescanThresholdMeters: 5.0,
 };
 
+export const HEADING_CORRECTION_CONFIG = {
+  enabled: true,
+  correctionGain: 0.4,
+  maxCorrectionDeg: 10,
+  minStepsSinceTurn: 3,
+  alignmentConeMin: 0.45,
+};
+
 export const trackingMessages = {
   waiting: 'Waiting for phone motion and direction readings…',
   missing:
@@ -103,11 +111,13 @@ export class PositionTracker {
     stepLengthMeters = 0.7,
     constrainToGraph = false,
     scaleMeasured = true,
+    enableTurnCorrection = HEADING_CORRECTION_CONFIG.enabled,
   } = {}) {
     this.pixelsPerMeter = pixelsPerMeter;
     this.stepLengthMeters = stepLengthMeters;
     this.constrainToGraph = constrainToGraph || edges.length > 0;
     this.scaleMeasured = Boolean(scaleMeasured);
+    this.enableTurnCorrection = Boolean(enableTurnCorrection);
     this.listeners = new Set();
     this.updateGraph(nodes, edges);
     this.reset();
@@ -158,6 +168,8 @@ export class PositionTracker {
     this.stepCount = 0;
     this.walkedMetres = 0;
     this.walkedSinceAnchorMetres = 0;
+    this.lastTurnStepCount = 0;
+    this.lastTurnNodeId = null;
     this.lastMappedStepMetres = 0;
     this.align(heading);
     this.reanchor(x, y, nodeId, edgeNodes);
@@ -187,6 +199,8 @@ export class PositionTracker {
     this.lastGyroSource = null;
     this.distanceWalked = 0;
     this.stepsAtAlignment = this.stepCount;
+    this.lastTurnStepCount = this.stepCount;
+    this.lastTurnNodeId = null;
     this.lastStep = -Infinity;
     this.lastSignal = 0;
     this.reportedHeading = this.heading;
@@ -200,6 +214,8 @@ export class PositionTracker {
 
   reanchor(x, y, nodeId = null, edgeNodes = null) {
     this.walkedSinceAnchorMetres = 0;
+    this.lastTurnStepCount = this.stepCount;
+    this.lastTurnNodeId = nodeId || null;
     this.rawPosition = { x, y };
     this.snappedPosition = { x, y };
     this.node = this.nodes.find((n) => (nodeId ? n.id === nodeId : distance(n, { x, y }) < 0.001));
@@ -245,6 +261,7 @@ export class PositionTracker {
       samples: this.sampleCount,
       peakAcceleration: this.peakAcceleration,
       source: this.sampleSource,
+      orientationSource: this.orientationSource,
       sensorError: this.sensorError,
       mappedMetres: this.distanceWalked,
       walkedMetres: this.walkedMetres,
@@ -521,7 +538,34 @@ export class PositionTracker {
       if (!turn) break;
       const to = turn.to,
         left = distance(point, to);
-      if (this.node) this.edge = [this.node, to];
+      if (this.node) {
+        if (
+          HEADING_CORRECTION_CONFIG.enabled &&
+          this.enableTurnCorrection &&
+          this.status !== 'off-path' &&
+          this.node.id !== this.lastTurnNodeId &&
+          this.stepCount - this.lastTurnStepCount >= HEADING_CORRECTION_CONFIG.minStepsSinceTurn
+        ) {
+          const matchingBranches = (choices || []).filter(
+            (c) => score(point, c) > HEADING_CORRECTION_CONFIG.alignmentConeMin,
+          );
+          if (matchingBranches.length === 1) {
+            const edgeBearing = bearing(point, to);
+            const err = wrap(edgeBearing - this.heading + 180) - 180;
+            const delta = Math.max(
+              -HEADING_CORRECTION_CONFIG.maxCorrectionDeg,
+              Math.min(HEADING_CORRECTION_CONFIG.maxCorrectionDeg, err * HEADING_CORRECTION_CONFIG.correctionGain),
+            );
+            if (Math.abs(delta) > 0.05) {
+              this.mapOrigin = wrap(this.mapOrigin + delta);
+              this.heading = wrap(this.heading + delta);
+            }
+            this.lastTurnStepCount = this.stepCount;
+            this.lastTurnNodeId = this.node.id;
+          }
+        }
+        this.edge = [this.node, to];
+      }
       if (remaining >= left - 0.001) {
         point = { x: to.x, y: to.y };
         remaining -= left;
