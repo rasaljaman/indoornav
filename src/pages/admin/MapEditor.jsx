@@ -257,9 +257,10 @@ function FloorEditor() {
       edges,
       walls,
       doors,
+      qrPoints,
       pixelsPerMeter,
     });
-  }, [rooms, nodes, edges, walls, doors, pixelsPerMeter]);
+  }, [rooms, nodes, edges, walls, doors, qrPoints, pixelsPerMeter]);
 
   // Selection Handler
   const handleSelect = useCallback(({ type, id, isMulti = false }) => {
@@ -1178,13 +1179,21 @@ function FloorEditor() {
             {pixelsPerMeter.toFixed(0)} px/m
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => setCurrentTool('scale')}
-            className="pointer-events-auto inline-flex items-center gap-1 text-xs bg-light-secondary-container text-light-on-secondary-container border border-light-secondary/40 px-3 py-1.5 rounded-full shadow-sm font-semibold cursor-pointer"
-          >
-            <AlertTriangle size={13} /> Set scale
-          </button>
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCurrentTool('scale')}
+              className="inline-flex items-center gap-1.5 text-xs bg-light-secondary-container text-light-on-secondary-container border border-light-secondary/40 px-3 py-1.5 rounded-full shadow-sm font-semibold cursor-pointer hover:bg-light-secondary-container/80"
+            >
+              <AlertTriangle size={13} /> Set scale
+            </button>
+            <span
+              role="status"
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs bg-white/95 text-light-on-secondary-container border border-light-secondary/35 px-3 py-1.5 rounded-full shadow-sm"
+            >
+              No scale set — distances may be inaccurate. Run Set scale.
+            </span>
+          </div>
         )}
 
         <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -1272,6 +1281,8 @@ function FloorEditor() {
           snapEnabled={snapEnabled}
           onRoomLiveUpdate={setLiveReshapingRoom}
           routeHighlightNodeIds={simulatedRoute?.path || []}
+          warningEdgeIds={graphValidation.qrWarningEdgeIds}
+          warningNodeIds={graphValidation.qrWarningNodeIds}
           walkCaptureState={{
             active: currentTool === 'walk',
             startAnchor: walkStartAnchor,

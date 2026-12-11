@@ -605,6 +605,26 @@ export default function VisitorMap({
                 listening={false}
               />}
 
+              {/* Confidence / Uncertainty Ring */}
+              {Number.isFinite(liveLocation?.uncertaintyMeters) && (
+                <Circle
+                  x={displayPos.x}
+                  y={displayPos.y}
+                  radius={Math.max(
+                    12 / scale,
+                    Math.min(
+                      90 / scale,
+                      liveLocation.uncertaintyMeters * (pixelsPerMetre || 35),
+                    ),
+                  )}
+                  fill={liveLocation.needsQrRescan ? 'rgba(209, 96, 61, 0.10)' : 'rgba(82, 101, 42, 0.08)'}
+                  stroke={liveLocation.needsQrRescan ? 'rgba(209, 96, 61, 0.45)' : 'rgba(82, 101, 42, 0.28)'}
+                  strokeWidth={1 / scale}
+                  dash={[4 / scale, 4 / scale]}
+                  listening={false}
+                />
+              )}
+
               {/* Pulsing Radar Signal Ring */}
               <Circle
                 x={displayPos.x}

@@ -197,6 +197,8 @@ export default function CanvasManager({
   snapEnabled = true,
   onRoomLiveUpdate,
   routeHighlightNodeIds = [],
+  warningEdgeIds = [],
+  warningNodeIds = [],
   walkCaptureState = null,
   onWalkAnchorSelect = null,
 }) {
@@ -2034,20 +2036,21 @@ export default function CanvasManager({
 
             const isSelected =
               selection.id === edge.id || selection.ids?.has(edge.id);
+            const isWarningEdge = warningEdgeIds.includes(edge.id);
 
             return (
               <Group key={edge.id} onClick={(e) => handleEdgeClick(e, edge.id)} onTap={(e)=>handleEdgeClick(e,edge.id)}>
                 <Line
                   points={[n1.x, n1.y, n2.x, n2.y]}
-                  stroke={isSelected ? THEME.path.selectedOutline : THEME.path.outline}
-                  strokeWidth={(THEME.path.outlineWidth + (isSelected ? 4 : 0)) / scale}
+                  stroke={isSelected ? THEME.path.selectedOutline : isWarningEdge ? 'rgba(209, 96, 61, 0.35)' : THEME.path.outline}
+                  strokeWidth={(THEME.path.outlineWidth + (isSelected ? 4 : isWarningEdge ? 5 : 0)) / scale}
                   lineCap="round"
                   lineJoin="round"
                   hitStrokeWidth={16 / scale}
                 />
                 <Line
                   points={[n1.x, n1.y, n2.x, n2.y]}
-                  stroke={isSelected ? '#D1603D' : THEME.path.color}
+                  stroke={isSelected || isWarningEdge ? '#D1603D' : THEME.path.color}
                   strokeWidth={THEME.path.width / scale}
                   lineCap="round"
                   lineJoin="round"
@@ -2110,6 +2113,7 @@ export default function CanvasManager({
               selection.id === node.id || selection.ids?.has(node.id);
             const isConnectingEdge = edgeStartNodeId === node.id;
             const isRouteNode = routeHighlightNodeIds.includes(node.id);
+            const isWarningNode = warningNodeIds.includes(node.id);
 
             return (
               <Group
@@ -2123,12 +2127,13 @@ export default function CanvasManager({
                 onDragMove={(e) => handleNodeDragMove(e, node.id)}
                 onDragEnd={(e) => handleNodeDragEnd(e, node.id)}
               >
-                {(isSelected || isConnectingEdge || isRouteNode) && (
+                {(isSelected || isConnectingEdge || isRouteNode || isWarningNode) && (
                   <Circle
-                    radius={14 / scale}
-                    fill={isRouteNode ? 'rgba(209, 96, 61, 0.22)' : 'rgba(209, 96, 61, 0.25)'}
+                    radius={(isWarningNode ? 16 : 14) / scale}
+                    fill={isRouteNode ? 'rgba(209, 96, 61, 0.22)' : isWarningNode ? 'rgba(209, 96, 61, 0.16)' : 'rgba(209, 96, 61, 0.25)'}
                     stroke="#D1603D"
-                    strokeWidth={(isRouteNode ? 2 : 1.5) / scale}
+                    strokeWidth={(isRouteNode || isWarningNode ? 2 : 1.5) / scale}
+                    dash={isWarningNode && !isSelected ? [4 / scale, 3 / scale] : undefined}
                     listening={false}
                   />
                 )}

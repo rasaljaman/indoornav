@@ -39,10 +39,24 @@ function distToSegment(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+export const QR_COVERAGE_CONFIG = {
+  maxCorridorWithoutAnchorMeters: 40,
+  maxKeyNodeAnchorDistanceMeters: 10,
+};
+
+function formatNodeLabel(node) {
+  if (!node) return 'Point';
+  if (node.label?.trim()) return node.label.trim();
+  if (node.name?.trim()) return node.name.trim();
+  if (node.type === 'lift' || node.type === 'elevator') return 'Lift';
+  if (node.type === 'stairs' || node.type === 'stair') return 'Stairs';
+  return `Node ${String(node.id).slice(0, 4)}`;
+}
+
 /**
  * Validates the indoor navigation graph
- * @param {Object} mapState { rooms, nodes, edges, walls, doors, pixelsPerMeter }
- * @returns {Object} { isValid, warnings, unconnectedRooms, isolatedNodes, componentCount }
+ * @param {Object} mapState { rooms, nodes, edges, walls, doors, qrPoints, pixelsPerMeter }
+ * @returns {Object} { isValid, warnings, unconnectedRooms, isolatedNodes, componentCount, qrWarningEdgeIds, qrWarningNodeIds }
  */
 export function validateGraph({
   rooms = [],
@@ -50,6 +64,7 @@ export function validateGraph({
   edges = [],
   walls = [],
   doors = [],
+  qrPoints = [],
   pixelsPerMeter = 1,
 }) {
   const warnings = [];
@@ -217,11 +232,138 @@ export function validateGraph({
     });
   }
 
+  // 3. Read-only QR anchor coverage checks (corridors > 40m without anchor, key nodes > 10m from anchor)
+  const qrWarningEdgeIds = [];
+  const qrWarningNodeIds = [];
+  const nodesMap = new Map(nodes.map((n) => [n.id, n]));
+  const qrNodeIds = new Set(qrPoints.map((q) => q.node_id).filter((id) => nodesMap.has(id)));
+  nodes.forEach((n) => {
+    if (n.has_qr) qrNodeIds.add(n.id);
+  });
+
+  if (edges.length > 0 && nodes.length > 0) {
+    const weightedAdj = new Map(nodes.map((n) => [n.id, []]));
+    edges.forEach((e) => {
+      const a = nodesMap.get(e.from_node);
+      const b = nodesMap.get(e.to_node);
+      if (!a || !b) return;
+      const lenM = Math.hypot(b.x - a.x, b.y - a.y) / ppm;
+      weightedAdj.get(a.id).push({ to: b.id, edgeId: e.id, lenM });
+      weightedAdj.get(b.id).push({ to: a.id, edgeId: e.id, lenM });
+    });
+
+    // 3a. Corridor paths longer than 40 m with no QR anchor
+    const visitedEdges = new Set();
+    const isTerminal = (id) => qrNodeIds.has(id) || (nodeDegrees.get(id) || 0) !== 2;
+
+    const traceChain = (startId, firstStep) => {
+      const pathNodeIds = [startId];
+      const pathEdgeIds = [firstStep.edgeId];
+      visitedEdges.add(firstStep.edgeId);
+      let totalMeters = firstStep.lenM;
+      let prevId = startId;
+      let currId = firstStep.to;
+
+      while (currId) {
+        pathNodeIds.push(currId);
+        if (isTerminal(currId) || currId === startId) break;
+        const nextStep = (weightedAdj.get(currId) || []).find(
+          (step) => step.to !== prevId && !visitedEdges.has(step.edgeId),
+        );
+        if (!nextStep) break;
+        visitedEdges.add(nextStep.edgeId);
+        pathEdgeIds.push(nextStep.edgeId);
+        totalMeters += nextStep.lenM;
+        prevId = currId;
+        currId = nextStep.to;
+      }
+
+      if (totalMeters > QR_COVERAGE_CONFIG.maxCorridorWithoutAnchorMeters) {
+        const startLabel = formatNodeLabel(nodesMap.get(pathNodeIds[0]));
+        const endLabel = formatNodeLabel(nodesMap.get(pathNodeIds[pathNodeIds.length - 1]));
+        const rounded = Math.round(totalMeters);
+        qrWarningEdgeIds.push(...pathEdgeIds);
+        warnings.push({
+          id: `qr-corridor-${pathEdgeIds[0]}`,
+          type: 'warning',
+          category: 'qr-coverage',
+          elementId: pathNodeIds[0],
+          elementType: 'node',
+          edgeIds: pathEdgeIds,
+          nodeIds: pathNodeIds,
+          title: `Long corridor without QR (${rounded} m)`,
+          message: `Corridor ${startLabel}→${endLabel} is ${rounded} m without an anchor.`,
+        });
+      }
+    };
+
+    nodes.forEach((n) => {
+      if (!isTerminal(n.id)) return;
+      for (const step of weightedAdj.get(n.id) || []) {
+        if (!visitedEdges.has(step.edgeId)) traceChain(n.id, step);
+      }
+    });
+    // Handle closed degree-2 loops with no terminal/QR nodes
+    nodes.forEach((n) => {
+      for (const step of weightedAdj.get(n.id) || []) {
+        if (!visitedEdges.has(step.edgeId)) traceChain(n.id, step);
+      }
+    });
+
+    // 3b. Junction (degree >= 3), stair, or lift nodes with no QR anchor within 10 m
+    const distFromQr = new Map();
+    const queue = [];
+    qrNodeIds.forEach((id) => {
+      distFromQr.set(id, 0);
+      queue.push({ id, dist: 0 });
+    });
+    while (queue.length > 0) {
+      queue.sort((a, b) => a.dist - b.dist);
+      const { id, dist } = queue.shift();
+      if (dist > (distFromQr.get(id) ?? Infinity)) continue;
+      for (const step of weightedAdj.get(id) || []) {
+        const nextDist = dist + step.lenM;
+        if (nextDist < (distFromQr.get(step.to) ?? Infinity)) {
+          distFromQr.set(step.to, nextDist);
+          queue.push({ id: step.to, dist: nextDist });
+        }
+      }
+    }
+
+    nodes.forEach((node) => {
+      const deg = nodeDegrees.get(node.id) || 0;
+      const isVertical =
+        node.type === 'stairs' || node.type === 'stair' || node.type === 'lift' || node.type === 'elevator';
+      const isKeyNode = deg >= 3 || isVertical;
+      if (!isKeyNode) return;
+
+      const nearest = distFromQr.get(node.id) ?? Infinity;
+      if (nearest > QR_COVERAGE_CONFIG.maxKeyNodeAnchorDistanceMeters) {
+        const label = formatNodeLabel(node);
+        qrWarningNodeIds.push(node.id);
+        warnings.push({
+          id: `qr-node-${node.id}`,
+          type: 'warning',
+          category: 'qr-coverage',
+          elementId: node.id,
+          elementType: 'node',
+          nodeIds: [node.id],
+          title: `Missing QR near ${label}`,
+          message: Number.isFinite(nearest)
+            ? `${label} has no QR anchor within 10 m (nearest is ${Math.round(nearest)} m).`
+            : `${label} has no QR anchor within 10 m.`,
+        });
+      }
+    });
+  }
+
   return {
     isValid: warnings.length === 0,
     warnings,
     unconnectedRooms,
     isolatedNodes,
     componentCount: networkComponents.length,
+    qrWarningEdgeIds: [...new Set(qrWarningEdgeIds)],
+    qrWarningNodeIds: [...new Set(qrWarningNodeIds)],
   };
 }

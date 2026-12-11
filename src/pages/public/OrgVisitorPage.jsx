@@ -7,6 +7,7 @@ import { BrandLogo } from '../../components/ui/BrandMark';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Check,
@@ -44,7 +45,6 @@ import {
   routeVenue,
 } from '../../lib/compound';
 import { PositionTracker, mapBearing } from '../../lib/positioning';
-import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -122,12 +122,15 @@ function VenueView({ slug }) {
 
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
   const anchorLevel = venue?.levels.find((level) => level.id === anchor?.floor_id);
+  const anchorHasMeasuredScale = Boolean(
+    anchorLevel?.id.startsWith('grounds/') || anchorLevel?.real_width_m > 0,
+  );
   const anchorScale = anchorLevel?.id.startsWith('grounds/')
     ? 1
     : anchorLevel?.real_width_m > 0
       ? anchorLevel.map_width / anchorLevel.real_width_m
-      : DEFAULT_FLOOR_PPM;
-  const measured = Number.isFinite(anchorScale) && anchorScale > 0;
+      : null;
+  const measured = anchorHasMeasuredScale && Number.isFinite(anchorScale) && anchorScale > 0;
 
   const anchorAt = useCallback((n, place) => {
     setAnchor({ ...n });
@@ -166,6 +169,7 @@ function VenueView({ slug }) {
       nodes: venue.nodes.filter((n) => n.floor_id === anchor.floor_id),
       edges: venue.edges,
       pixelsPerMeter: measured ? anchorScale : 1,
+      scaleMeasured: anchorHasMeasuredScale,
     });
     tracker.current = t;
     const unsub = t.onUpdate((p) => setLive({ ...p, floor_id: anchor.floor_id }));
@@ -176,7 +180,7 @@ function VenueView({ slug }) {
       unsub();
       tracker.current = null;
     };
-  }, [anchor, venue, anchorScale, measured]);
+  }, [anchor, venue, anchorScale, measured, anchorHasMeasuredScale]);
 
   useEffect(() => {
     tracker.current?.setStepLength(stride);
@@ -186,6 +190,7 @@ function VenueView({ slug }) {
   const compounds = data?.compounds || EMPTY;
   const features = data?.features || EMPTY;
   const floor = floors.find((f) => f.id === layer);
+  const floorHasMeasuredScale = !floor || Boolean(floor.real_width_m > 0);
   const building = data?.buildings.find((b) => b.id === floor?.building_id);
   const footprint = features.find((f) => f.kind === 'building' && f.building_id === building?.id);
   const compound = compounds.find(
@@ -460,6 +465,33 @@ function VenueView({ slug }) {
   function renderPanelBody() {
     return (
       <div className="flex flex-col gap-3">
+        {!floorHasMeasuredScale && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl bg-light-secondary-container/70 border border-light-secondary/35 px-3 py-2 text-xs text-light-on-secondary-container"
+          >
+            <AlertTriangle size={14} className="shrink-0 mt-0.5 text-light-secondary" aria-hidden="true" />
+            <span>Distances on this floor may be inaccurate.</span>
+          </div>
+        )}
+        {live?.needsQrRescan && (tracking || live.walkedSinceAnchorMetres > 0 || live.status === 'off-path' || live.status === 'paused') && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl bg-light-secondary-container/70 border border-light-secondary/35 px-3 py-2 text-xs text-light-on-secondary-container"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <AlertTriangle size={14} className="shrink-0 text-light-secondary" aria-hidden="true" />
+              <span>Low confidence, scan the nearest QR code.</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setScanner(true)}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+            >
+              <QrCode size={12} /> Scan
+            </button>
+          </div>
+        )}
         {notice && (
           <div role="status" className="rounded-xl bg-light-surface-container border border-light-outline-variant px-3 py-2 text-xs text-light-on-surface">
             {notice}
@@ -1429,6 +1461,17 @@ function VenueView({ slug }) {
               <QrCode size={19} />
             </button>
           </aside>
+
+          {sheetState === 'peek' && live?.needsQrRescan && (tracking || live.walkedSinceAnchorMetres > 0 || live.status === 'off-path' || live.status === 'paused') && (
+            <button
+              type="button"
+              onClick={() => setScanner(true)}
+              className="lg:hidden absolute bottom-24 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container border border-light-secondary/40 shadow-md text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <AlertTriangle size={13} className="text-light-secondary shrink-0" />
+              <span>Low confidence, scan the nearest QR code.</span>
+            </button>
+          )}
         </div>
 
         {/* DESKTOP RIGHT PANEL */}

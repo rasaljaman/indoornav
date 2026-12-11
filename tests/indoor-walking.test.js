@@ -261,3 +261,46 @@ test('a soft footfall advances once and the same impact bouncing again adds no d
   assert.equal(tracker.stepCount, 1);
   close(tracker.snappedPosition.x, 3.2);
 });
+
+test('position uncertainty grows with walked distance, applies penalties, and resets on QR reanchor', () => {
+  const nodes = [
+    { id: 'a', x: 0, y: 0 },
+    { id: 'b', x: 0, y: -3500 },
+  ];
+  const edges = [{ id: 'e1', from_node: 'a', to_node: 'b' }];
+  const tracker = new PositionTracker({
+    nodes,
+    edges,
+    pixelsPerMeter: 35,
+    stepLengthMeters: 0.7,
+    constrainToGraph: true,
+    scaleMeasured: true,
+  });
+  let latest = null;
+  tracker.onUpdate((s) => {
+    latest = s;
+  });
+  tracker.reanchor(0, 0, 'a');
+  assert.equal(latest.uncertaintyMeters, 1);
+  assert.equal(latest.needsQrRescan, false);
+
+  // Walk 40 steps = 28 m -> 1 + 0.15 * 28 = 5.2 m (> 5 m threshold)
+  tracker.heading = 0;
+  for (let i = 0; i < 40; i++) tracker.simulateStep(0);
+  close(latest.walkedSinceAnchorMetres, 28, 0.05);
+  close(latest.uncertaintyMeters, 5.2, 0.05);
+  assert.equal(latest.needsQrRescan, true);
+
+  // Reanchor resets uncertainty back to 1 m
+  tracker.reanchor(0, -1000, null, ['a', 'b']);
+  assert.equal(latest.walkedSinceAnchorMetres, 0);
+  assert.equal(latest.uncertaintyMeters, 1);
+  assert.equal(latest.needsQrRescan, false);
+
+  // Unmeasured scale adds penalty above 5 m threshold
+  tracker.setScaleMeasured(false);
+  tracker.notifyUpdate();
+  assert.equal(latest.uncertaintyMeters, 5);
+  tracker.simulateStep(0);
+  assert.equal(latest.needsQrRescan, true);
+});

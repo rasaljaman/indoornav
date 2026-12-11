@@ -76,6 +76,15 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const validAxes = (v) => v && [v.x, v.y, v.z].every(Number.isFinite);
 const degrees = (radians) => radians * 180 / Math.PI;
 
+export const CONFIDENCE_CONFIG = {
+  baseUncertaintyMeters: 1.0,
+  distanceDriftFactor: 0.15,
+  offPathPenaltyMeters: 4.0,
+  pausedPenaltyMeters: 5.0,
+  unmeasuredScalePenaltyMeters: 4.0,
+  rescanThresholdMeters: 5.0,
+};
+
 export const trackingMessages = {
   waiting: 'Waiting for phone motion and direction readings…',
   missing:
@@ -93,10 +102,12 @@ export class PositionTracker {
     pixelsPerMeter = 35,
     stepLengthMeters = 0.7,
     constrainToGraph = false,
+    scaleMeasured = true,
   } = {}) {
     this.pixelsPerMeter = pixelsPerMeter;
     this.stepLengthMeters = stepLengthMeters;
     this.constrainToGraph = constrainToGraph || edges.length > 0;
+    this.scaleMeasured = Boolean(scaleMeasured);
     this.listeners = new Set();
     this.updateGraph(nodes, edges);
     this.reset();
@@ -139,10 +150,14 @@ export class PositionTracker {
   setStepLength(value) {
     if (value > 0) this.stepLengthMeters = value;
   }
+  setScaleMeasured(value) {
+    this.scaleMeasured = Boolean(value);
+  }
 
   reset(x = 0, y = 0, heading = 0, nodeId = null, edgeNodes = null) {
     this.stepCount = 0;
     this.walkedMetres = 0;
+    this.walkedSinceAnchorMetres = 0;
     this.lastMappedStepMetres = 0;
     this.align(heading);
     this.reanchor(x, y, nodeId, edgeNodes);
@@ -184,6 +199,7 @@ export class PositionTracker {
   }
 
   reanchor(x, y, nodeId = null, edgeNodes = null) {
+    this.walkedSinceAnchorMetres = 0;
     this.rawPosition = { x, y };
     this.snappedPosition = { x, y };
     this.node = this.nodes.find((n) => (nodeId ? n.id === nodeId : distance(n, { x, y }) < 0.001));
@@ -202,8 +218,23 @@ export class PositionTracker {
     return () => this.listeners.delete(callback);
   }
 
+  getUncertaintyMeters() {
+    const base =
+      CONFIDENCE_CONFIG.baseUncertaintyMeters +
+      CONFIDENCE_CONFIG.distanceDriftFactor * (this.walkedSinceAnchorMetres || 0);
+    const statusPenalty =
+      this.status === 'off-path'
+        ? CONFIDENCE_CONFIG.offPathPenaltyMeters
+        : this.status === 'paused'
+          ? CONFIDENCE_CONFIG.pausedPenaltyMeters
+          : 0;
+    const scalePenalty = this.scaleMeasured ? 0 : CONFIDENCE_CONFIG.unmeasuredScalePenaltyMeters;
+    return Math.round((base + statusPenalty + scalePenalty) * 100) / 100;
+  }
+
   notifyUpdate() {
     this.reportedHeading = this.heading;
+    const uncertaintyMeters = this.getUncertaintyMeters();
     const state = {
       ...this.snappedPosition,
       rawX: this.rawPosition.x,
@@ -217,6 +248,9 @@ export class PositionTracker {
       sensorError: this.sensorError,
       mappedMetres: this.distanceWalked,
       walkedMetres: this.walkedMetres,
+      walkedSinceAnchorMetres: this.walkedSinceAnchorMetres || 0,
+      uncertaintyMeters,
+      needsQrRescan: uncertaintyMeters > CONFIDENCE_CONFIG.rescanThresholdMeters,
       stepLengthMetres: this.stepLengthMeters,
       lastMappedStepMetres: this.lastMappedStepMetres,
       acceleration: this.acceleration,
@@ -512,6 +546,7 @@ export class PositionTracker {
     this.lastStep = timestamp;
     this.stepCount++;
     this.walkedMetres += this.stepLengthMeters;
+    this.walkedSinceAnchorMetres = (this.walkedSinceAnchorMetres || 0) + this.stepLengthMeters;
     const previousDistance = this.distanceWalked;
     const length = this.stepLengthMeters * this.pixelsPerMeter;
     this.rawPosition = {
