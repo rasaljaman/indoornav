@@ -9,35 +9,35 @@ import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Check, Undo2, X, Trash2 } from '
 
 // Node type visual config
 const NODE_STYLES = {
-  junction:  { fill: '#FFFFFF', stroke: '#1A73E8', label: 'J' },
-  stairs:    { fill: '#FED7AA', stroke: '#F97316', label: 'S' },
-  lift:      { fill: '#DDD6FE', stroke: '#8B5CF6', label: 'L' },
-  entrance:  { fill: '#FECACA', stroke: '#EF4444', label: 'E' },
-  ramp: { fill: '#dbd5e9', stroke: '#807296', label: 'R' },
-  room_door: { fill: '#BBF7D0', stroke: '#10B981', label: 'D' },
+  junction:  { fill: '#FFFFFF', stroke: '#33450D', label: 'J' },
+  stairs:    { fill: '#FFDBD1', stroke: '#A23E1E', label: 'S' },
+  lift:      { fill: '#E2FAAF', stroke: '#33450D', label: 'L' },
+  entrance:  { fill: '#FFDBD1', stroke: '#BA1A1A', label: 'E' },
+  ramp:      { fill: '#E2E4D4', stroke: '#45483C', label: 'R' },
+  room_door: { fill: '#E2FAAF', stroke: '#4A5D23', label: 'D' },
 };
 
-// Google Maps Aesthetic Theme
+// IndoorNav Architectural Theme
 const THEME = {
-  background: '#EFE9E1',
-  grid: 'rgba(0, 0, 0, 0.08)',
-  guideLine: '#06B6D4',
+  background: '#F9F9F6',
+  grid: 'rgba(198, 200, 184, 0.35)',
+  guideLine: '#A23E1E',
   rooms: {
-    washroom: { fill: '#BDE3F4', stroke: '#90C7DF' },
-    entrance: { fill: '#F9E5A3', stroke: '#E3C966' },
-    stairs: { fill: '#D3D3D3', stroke: '#A9A9A9' },
-    lift: { fill: '#D3D3D3', stroke: '#A9A9A9' },
-    office: { fill: '#F2ECE4', stroke: '#E8EAED' },
-    department: { fill: '#E6E1D8', stroke: '#D7D1C6' },
-    lab: { fill: '#F2ECE4', stroke: '#E8EAED' },
-    other: { fill: '#F8F9FA', stroke: '#E8EAED' }
+    washroom: { fill: '#E2FAAF', stroke: '#C6C8B8' },
+    entrance: { fill: '#FFDBD1', stroke: '#C6C8B8' },
+    stairs: { fill: '#E8E8E5', stroke: '#C6C8B8' },
+    lift: { fill: '#E2FAAF', stroke: '#C6C8B8' },
+    office: { fill: '#FFFFFF', stroke: '#C6C8B8' },
+    department: { fill: '#F9F9F6', stroke: '#C6C8B8' },
+    lab: { fill: '#EEEEEB', stroke: '#C6C8B8' },
+    other: { fill: '#F9F9F6', stroke: '#C6C8B8' }
   },
   path: {
-    color: '#8AB4F8',
+    color: '#52652A',
     width: 6,
     outline: '#FFFFFF',
     outlineWidth: 10,
-    selectedOutline: '#2563EB',
+    selectedOutline: '#D1603D',
   }
 };
 
@@ -122,7 +122,7 @@ function renderDoorSymbol(door, wall, scale, isSelected, onSelect) {
       {/* Hit / click area across the opening */}
       <Line
         points={[hx, hy, lx, ly]}
-        stroke={isSelected ? '#3B82F6' : 'rgba(59, 130, 246, 0.15)'}
+        stroke={isSelected ? '#D1603D' : 'rgba(74, 93, 35, 0.16)'}
         strokeWidth={14 / scale}
         lineCap="round"
         hitStrokeWidth={24 / scale}
@@ -136,7 +136,7 @@ function renderDoorSymbol(door, wall, scale, isSelected, onSelect) {
         outerRadius={width}
         angle={90}
         rotation={isOut ? angleDeg - 90 : angleDeg}
-        stroke={isSelected ? '#2563EB' : 'rgba(59, 130, 246, 0.65)'}
+        stroke={isSelected ? '#A23E1E' : 'rgba(74, 93, 35, 0.65)'}
         strokeWidth={1.5 / scale}
         dash={[3 / scale, 3 / scale]}
         listening={false}
@@ -145,7 +145,7 @@ function renderDoorSymbol(door, wall, scale, isSelected, onSelect) {
       {/* Open Door Leaf */}
       <Line
         points={[hx, hy, leafEndX, leafEndY]}
-        stroke={isSelected ? '#2563EB' : '#3B82F6'}
+        stroke={isSelected ? '#A23E1E' : '#4A5D23'}
         strokeWidth={2.5 / scale}
         lineCap="round"
         listening={false}
@@ -156,7 +156,7 @@ function renderDoorSymbol(door, wall, scale, isSelected, onSelect) {
         x={hx}
         y={hy}
         radius={3 / scale}
-        fill={isSelected ? '#2563EB' : '#3B82F6'}
+        fill={isSelected ? '#A23E1E' : '#4A5D23'}
         listening={false}
       />
     </Group>
@@ -1409,35 +1409,35 @@ export default function CanvasManager({
     >
       {/* IN-PROGRESS ROOM DRAWING BANNER */}
       {currentRoomPts.length > 0 && (
-        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-blue-500/30 px-5 py-2.5 rounded-2xl shadow-md z-30 flex items-center gap-4 animate-fadeIn">
+        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-light-outline-variant px-4 py-2 rounded-full shadow-md z-30 flex items-center gap-3 animate-fadeIn">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
-            <span className="text-sm font-semibold text-text-primary">
-              Drawing Room: {currentRoomPts.length / 2} points placed
+            <span className="w-2.5 h-2.5 rounded-full bg-route-primary animate-pulse" />
+            <span className="text-xs font-semibold text-light-on-surface whitespace-nowrap">
+              Drawing Space: {currentRoomPts.length / 2} pts
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {currentRoomPts.length >= 6 && (
               <button
                 onClick={finishRoomDrawing}
-                className="bg-accent-blue hover:bg-blue-800 text-white text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                className="bg-light-primary hover:bg-light-primary-container text-white text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1 transition-all cursor-pointer"
               >
-                <Check size={14} /> Finish Room
+                <Check size={14} /> Finish
               </button>
             )}
 
             <button
               onClick={undoLastRoomPoint}
-              className="bg-slate-50 hover:bg-slate-100 text-text-secondary text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer"
+              className="bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant text-xs px-2.5 py-1.5 rounded-full flex items-center gap-1 transition-all cursor-pointer"
               title="Undo last point (Backspace)"
             >
-              <Undo2 size={13} /> Undo Point
+              <Undo2 size={13} /> Undo
             </button>
 
             <button
               onClick={cancelRoomDrawing}
-              className="bg-red-500/15 hover:bg-red-500/25 text-red-800 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
+              className="bg-light-error-container hover:bg-light-error-container/80 text-light-on-error-container text-xs px-2.5 py-1.5 rounded-full flex items-center gap-1 transition-all cursor-pointer"
               title="Cancel drawing (Esc)"
             >
               <X size={13} /> Cancel
@@ -1448,25 +1448,25 @@ export default function CanvasManager({
 
       {/* IN-PROGRESS WALL DRAWING BANNER */}
       {currentWallPts.length > 0 && (
-        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-indigo-500/30 px-5 py-2.5 rounded-2xl shadow-md z-30 flex items-center gap-4 animate-fadeIn">
+        <div className="drawing-actions absolute top-20 left-1/2 -translate-x-1/2 bg-white border border-light-outline-variant px-4 py-2 rounded-full shadow-md z-30 flex items-center gap-3 animate-fadeIn">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 animate-pulse" />
-            <span className="text-sm font-semibold text-text-primary">
-              Drawing Wall Chain: Click next point, double-click or Esc to finish
+            <span className="w-2.5 h-2.5 rounded-full bg-route-primary animate-pulse" />
+            <span className="text-xs font-semibold text-light-on-surface whitespace-nowrap">
+              Wall chain active — double-click or Esc to finish
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setCurrentWallPts([])}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+              className="bg-light-primary hover:bg-light-primary-container text-white text-xs font-semibold px-3 py-1.5 rounded-full flex items-center gap-1 transition-all cursor-pointer"
             >
-              <Check size={14} /> Finish Wall Chain
+              <Check size={14} /> Finish Wall
             </button>
 
             <button
               onClick={() => setCurrentWallPts([])}
-              className="bg-red-500/15 hover:bg-red-500/25 text-red-800 text-xs px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition-all cursor-pointer border border-red-500/20"
+              className="bg-light-error-container hover:bg-light-error-container/80 text-light-on-error-container text-xs px-2.5 py-1.5 rounded-full flex items-center gap-1 transition-all cursor-pointer"
               title="Cancel drawing (Esc)"
             >
               <X size={13} /> Cancel
@@ -1604,11 +1604,11 @@ export default function CanvasManager({
                     <Line
                       points={toPts(footprint.points)}
                       closed
-                      fill="rgba(255, 255, 255, 0.76)"
-                      stroke="#2563EB"
+                      fill="rgba(249, 249, 246, 0.78)"
+                      stroke="#33450D"
                       strokeWidth={3 / scale}
                       dash={[10 / scale, 6 / scale]}
-                      opacity={0.85}
+                      opacity={0.88}
                     />
                   )}
                 </>
@@ -1697,15 +1697,15 @@ export default function CanvasManager({
                     <Line
                       points={shapeData}
                       fill={room.color || style.fill}
-                      stroke={isSelected ? '#2563EB' : style.stroke}
+                      stroke={isSelected ? '#D1603D' : style.stroke}
                       strokeWidth={(isSelected ? 3.5 : 2) / scale}
                       closed
-                      opacity={0.92}
+                      opacity={0.94}
                       dash={isSelected ? [8 / scale, 4 / scale] : undefined}
                       hitStrokeWidth={14 / scale}
-                      shadowColor={isSelected ? '#3B82F6' : undefined}
-                      shadowBlur={isSelected ? 12 : 0}
-                      shadowOpacity={0.7}
+                      shadowColor={isSelected ? '#D1603D' : undefined}
+                      shadowBlur={isSelected ? 10 : 0}
+                      shadowOpacity={0.45}
                     />
                     {center && (
                       <Text
@@ -1713,11 +1713,11 @@ export default function CanvasManager({
                         y={center.y}
                         text={room.name}
                         fontSize={13 / scale}
-                        fill="#1F2937"
+                        fill="#1A1C1B"
                         align="center"
                         offsetX={(room.name.length * 3.6) / scale}
                         offsetY={7 / scale}
-                        fontFamily="Inter, sans-serif"
+                        fontFamily="Instrument Sans, sans-serif"
                         fontStyle="600"
                         listening={false}
                       />
@@ -1733,7 +1733,7 @@ export default function CanvasManager({
                           x={shapeData[vIdx * 2]}
                           y={shapeData[vIdx * 2 + 1]}
                           radius={6.5 / scale}
-                          fill="#2563EB"
+                          fill="#D1603D"
                           stroke="#FFFFFF"
                           strokeWidth={2 / scale}
                           touchEditable
@@ -1756,8 +1756,8 @@ export default function CanvasManager({
                   y={Math.min(boxPreview.y1, boxPreview.y2)}
                   width={Math.abs(boxPreview.x2 - boxPreview.x1)}
                   height={Math.abs(boxPreview.y2 - boxPreview.y1)}
-                  fill="rgba(59, 130, 246, 0.22)"
-                  stroke="#2563EB"
+                  fill="rgba(209, 96, 61, 0.18)"
+                  stroke="#D1603D"
                   strokeWidth={2.5 / scale}
                   dash={[6 / scale, 4 / scale]}
                 />
@@ -1766,9 +1766,9 @@ export default function CanvasManager({
                   y={Math.min(boxPreview.y1, boxPreview.y2) + 8 / scale}
                   text={`${Math.round((Math.abs(boxPreview.x2 - boxPreview.x1) / (pixelsPerMeter > 1 ? pixelsPerMeter : 1)) * 10) / 10}m × ${Math.round((Math.abs(boxPreview.y2 - boxPreview.y1) / (pixelsPerMeter > 1 ? pixelsPerMeter : 1)) * 10) / 10}m`}
                   fontSize={12 / scale}
-                  fill="#1D4ED8"
+                  fill="#A23E1E"
                   fontStyle="bold"
-                  fontFamily="Inter, sans-serif"
+                  fontFamily="Fragment Mono, monospace"
                 />
               </Group>
             )}
@@ -1778,7 +1778,7 @@ export default function CanvasManager({
               <Group>
                 <Line
                   points={currentRoomPts}
-                  stroke="#2563EB"
+                  stroke="#D1603D"
                   strokeWidth={3 / scale}
                   dash={[8 / scale, 4 / scale]}
                   closed={false}
@@ -1791,7 +1791,7 @@ export default function CanvasManager({
                     mousePos.x,
                     mousePos.y,
                   ]}
-                  stroke="#3B82F6"
+                  stroke="#D1603D"
                   strokeWidth={2 / scale}
                   dash={[4 / scale, 4 / scale]}
                   opacity={0.8}
@@ -1802,7 +1802,7 @@ export default function CanvasManager({
                   x={currentRoomPts[0]}
                   y={currentRoomPts[1]}
                   radius={8 / scale}
-                  fill="#2563EB"
+                  fill="#D1603D"
                   stroke="#FFFFFF"
                   strokeWidth={2 / scale}
                   listening={false}
@@ -1813,9 +1813,9 @@ export default function CanvasManager({
                     y={currentRoomPts[1] - 8 / scale}
                     text="Click to close"
                     fontSize={11 / scale}
-                    fill="#1D4ED8"
+                    fill="#A23E1E"
                     fontStyle="bold"
-                    fontFamily="Inter, sans-serif"
+                    fontFamily="Instrument Sans, sans-serif"
                     listening={false}
                   />
                 )}
@@ -1861,10 +1861,10 @@ export default function CanvasManager({
                   {isSelected && (
                     <Line
                       points={[wall.x1, wall.y1, wall.x2, wall.y2]}
-                      stroke="#3B82F6"
+                      stroke="#D1603D"
                       strokeWidth={(thickness + 8) / scale}
                       lineCap="round"
-                      opacity={0.35}
+                      opacity={0.32}
                       listening={false}
                     />
                   )}
@@ -1874,7 +1874,7 @@ export default function CanvasManager({
                     <Line
                       key={`w-${wall.id}-seg-${sIdx}`}
                       points={[seg.x1, seg.y1, seg.x2, seg.y2]}
-                      stroke={isSelected ? '#2563EB' : '#1E293B'}
+                      stroke={isSelected ? '#D1603D' : '#1A1C1B'}
                       strokeWidth={thickness}
                       lineCap="round"
                       lineJoin="round"
@@ -1882,18 +1882,33 @@ export default function CanvasManager({
                     />
                   ))}
 
-                  {/* Metre length badge on selected wall */}
+                  {/* Metre length pill badge on selected wall */}
                   {isSelected && pixelsPerMeter > 0 && (
-                    <Text
+                    <Group
                       x={(wall.x1 + wall.x2) / 2}
-                      y={(wall.y1 + wall.y2) / 2 - 14 / scale}
-                      text={`${(Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) / pixelsPerMeter).toFixed(1)} m`}
-                      fontSize={12 / scale}
-                      fontStyle="700"
-                      fill="#1D4ED8"
-                      fontFamily="Inter, sans-serif"
+                      y={(wall.y1 + wall.y2) / 2 - 18 / scale}
                       listening={false}
-                    />
+                    >
+                      <Rect
+                        x={-26 / scale}
+                        y={-10 / scale}
+                        width={52 / scale}
+                        height={20 / scale}
+                        fill="#D1603D"
+                        cornerRadius={10 / scale}
+                      />
+                      <Text
+                        x={-26 / scale}
+                        y={-5.5 / scale}
+                        width={52 / scale}
+                        align="center"
+                        text={`${(Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) / pixelsPerMeter).toFixed(1)} m`}
+                        fontSize={11 / scale}
+                        fontStyle="700"
+                        fill="#FFFFFF"
+                        fontFamily="Fragment Mono, monospace"
+                      />
+                    </Group>
                   )}
 
                   {/* Endpoint drag handles when single-selected */}
@@ -1903,7 +1918,7 @@ export default function CanvasManager({
                         x={wall.x1}
                         y={wall.y1}
                         radius={7 / scale}
-                        fill="#3B82F6"
+                        fill="#D1603D"
                         stroke="#FFFFFF"
                         strokeWidth={2 / scale}
                         touchEditable
@@ -1915,7 +1930,7 @@ export default function CanvasManager({
                         x={wall.x2}
                         y={wall.y2}
                         radius={7 / scale}
-                        fill="#3B82F6"
+                        fill="#D1603D"
                         stroke="#FFFFFF"
                         strokeWidth={2 / scale}
                         touchEditable
@@ -1943,12 +1958,12 @@ export default function CanvasManager({
 
             {/* Door Hover Placement Preview */}
             {currentTool === 'door' && doorHoverPreview && (
-              <Group listening={false} opacity={0.75}>
+              <Group listening={false} opacity={0.8}>
                 <Circle
                   x={doorHoverPreview.x}
                   y={doorHoverPreview.y}
                   radius={6 / scale}
-                  fill="#10B981"
+                  fill="#4A5D23"
                   stroke="#FFFFFF"
                   strokeWidth={1.5 / scale}
                 />
@@ -1957,9 +1972,9 @@ export default function CanvasManager({
                   y={doorHoverPreview.y - 10 / scale}
                   text="Click to place door"
                   fontSize={11 / scale}
-                  fill="#059669"
+                  fill="#33450D"
                   fontStyle="bold"
-                  fontFamily="Inter, sans-serif"
+                  fontFamily="Instrument Sans, sans-serif"
                 />
               </Group>
             )}
@@ -1975,7 +1990,7 @@ export default function CanvasManager({
                     mousePos.x,
                     mousePos.y,
                   ]}
-                  stroke="#3B82F6"
+                  stroke="#D1603D"
                   strokeWidth={Math.max(6, Math.round(pixelsPerMeter > 1 ? pixelsPerMeter * 0.12 : 12))}
                   dash={[6 / scale, 4 / scale]}
                   opacity={0.85}
@@ -1985,7 +2000,7 @@ export default function CanvasManager({
                   x={currentWallPts[0]}
                   y={currentWallPts[1]}
                   radius={6 / scale}
-                  fill="#2563EB"
+                  fill="#D1603D"
                   stroke="#FFFFFF"
                   strokeWidth={2 / scale}
                 />
@@ -1999,8 +2014,8 @@ export default function CanvasManager({
                   x={mousePos.x}
                   y={mousePos.y}
                   radius={7 / scale}
-                  fill="rgba(16, 185, 129, 0.35)"
-                  stroke="#10B981"
+                  fill="rgba(74, 93, 35, 0.35)"
+                  stroke="#33450D"
                   strokeWidth={2 / scale}
                 />
               </Group>
@@ -2032,7 +2047,7 @@ export default function CanvasManager({
                 />
                 <Line
                   points={[n1.x, n1.y, n2.x, n2.y]}
-                  stroke={isSelected ? '#2563EB' : THEME.path.color}
+                  stroke={isSelected ? '#D1603D' : THEME.path.color}
                   strokeWidth={THEME.path.width / scale}
                   lineCap="round"
                   lineJoin="round"
@@ -2051,7 +2066,7 @@ export default function CanvasManager({
                 mousePos.x || 0,
                 mousePos.y || 0,
               ]}
-              stroke={THEME.path.color}
+              stroke="#D1603D"
               strokeWidth={THEME.path.width / scale}
               dash={[5 / scale, 5 / scale]}
               listening={false}
@@ -2063,21 +2078,21 @@ export default function CanvasManager({
             <Group key={`route-seg-${idx}`} listening={false}>
               <Line
                 points={pts}
-                stroke="rgba(59, 130, 246, 0.35)"
+                stroke="rgba(209, 96, 61, 0.3)"
                 strokeWidth={14 / scale}
                 lineCap="round"
                 lineJoin="round"
               />
               <Line
                 points={pts}
-                stroke="#2563EB"
+                stroke="#D1603D"
                 strokeWidth={5 / scale}
                 lineCap="round"
                 lineJoin="round"
               />
               <Line
                 points={pts}
-                stroke="#93C5FD"
+                stroke="#FFDBD1"
                 strokeWidth={1.5 / scale}
                 lineCap="round"
                 lineJoin="round"
@@ -2111,8 +2126,8 @@ export default function CanvasManager({
                 {(isSelected || isConnectingEdge || isRouteNode) && (
                   <Circle
                     radius={14 / scale}
-                    fill={isRouteNode ? 'rgba(37, 99, 235, 0.22)' : 'rgba(59, 130, 246, 0.25)'}
-                    stroke="#2563EB"
+                    fill={isRouteNode ? 'rgba(209, 96, 61, 0.22)' : 'rgba(209, 96, 61, 0.25)'}
+                    stroke="#D1603D"
                     strokeWidth={(isRouteNode ? 2 : 1.5) / scale}
                     listening={false}
                   />
@@ -2120,10 +2135,10 @@ export default function CanvasManager({
 
                 <Circle
                   radius={(isConnectingEdge || isSelected ? 8.5 : 6.5) / scale}
-                  fill={isConnectingEdge ? THEME.path.color : hasQr ? '#8B5CF6' : ns.fill}
-                  stroke={hasQr ? '#6D28D9' : isSelected ? '#1D4ED8' : ns.stroke}
+                  fill={isConnectingEdge ? THEME.path.color : hasQr ? '#A23E1E' : ns.fill}
+                  stroke={hasQr ? '#5F1600' : isSelected ? '#D1603D' : ns.stroke}
                   strokeWidth={(isSelected ? 2.5 : 2) / scale}
-                  shadowColor={isSelected ? '#2563EB' : undefined}
+                  shadowColor={isSelected ? '#D1603D' : undefined}
                   shadowBlur={isSelected ? 8 : 0}
                 />
 
@@ -2133,7 +2148,7 @@ export default function CanvasManager({
                     y={-4 / scale}
                     text={ns.label}
                     fontSize={8.5 / scale}
-                    fill={ns.stroke}
+                    fill={hasQr ? '#FFFFFF' : ns.stroke}
                     fontStyle="bold"
                     listening={false}
                   />
@@ -2145,7 +2160,7 @@ export default function CanvasManager({
                     y={-18 / scale}
                     text="QR"
                     fontSize={9.5 / scale}
-                    fill="#7C3AED"
+                    fill="#A23E1E"
                     fontStyle="bold"
                     listening={false}
                   />
@@ -2158,8 +2173,8 @@ export default function CanvasManager({
                       y={-9 / scale}
                       width={84 / scale}
                       height={18 / scale}
-                      fill="#0F172A"
-                      stroke="#3B82F6"
+                      fill="#1A1C1B"
+                      stroke="#D1603D"
                       strokeWidth={1.2 / scale}
                       cornerRadius={5 / scale}
                     />
@@ -2167,11 +2182,11 @@ export default function CanvasManager({
                       x={-40 / scale}
                       y={-5 / scale}
                       width={80 / scale}
-                      text={node.type === 'stairs' ? '🪜 Stairs' : node.type === 'lift' ? '🛗 Lift' : '♿ Ramp'}
+                      text={node.type === 'stairs' ? 'Stairs' : node.type === 'lift' ? 'Lift' : 'Ramp'}
                       fontSize={8.5 / scale}
-                      fill="#60A5FA"
+                      fill="#FFDBD1"
                       fontStyle="bold"
-                      fontFamily="Inter, sans-serif"
+                      fontFamily="Instrument Sans, sans-serif"
                       align="center"
                     />
                   </Group>
@@ -2185,14 +2200,14 @@ export default function CanvasManager({
             <Group x={nodeSnapPreview.x} y={nodeSnapPreview.y} listening={false}>
               <Circle
                 radius={13 / scale}
-                stroke="#3B82F6"
+                stroke="#33450D"
                 strokeWidth={2 / scale}
                 dash={[4 / scale, 3 / scale]}
-                fill="rgba(59, 130, 246, 0.22)"
+                fill="rgba(74, 93, 35, 0.22)"
               />
               <Circle
                 radius={4.5 / scale}
-                fill="#2563EB"
+                fill="#33450D"
                 stroke="#FFFFFF"
                 strokeWidth={1.5 / scale}
               />
@@ -2201,9 +2216,9 @@ export default function CanvasManager({
                 y={-22 / scale}
                 text={`Snap: ${nodeSnapPreview.label}`}
                 fontSize={10 / scale}
-                fill="#93C5FD"
+                fill="#33450D"
                 fontStyle="bold"
-                fontFamily="Inter, sans-serif"
+                fontFamily="Instrument Sans, sans-serif"
                 align="center"
                 width={120 / scale}
               />
@@ -2321,7 +2336,7 @@ export default function CanvasManager({
                   />
                   <Line
                     points={walkCaptureState.correctedData.correctedTrail.flatMap((p) => [p.x, p.y])}
-                    stroke="#10B981"
+                    stroke="#33450D"
                     strokeWidth={3.5 / scale}
                     lineCap="round"
                     lineJoin="round"
@@ -2336,12 +2351,12 @@ export default function CanvasManager({
             ).map((wp, idx) => {
               const color =
                 wp.type === 'stairs'
-                  ? '#F97316'
+                  ? '#A23E1E'
                   : wp.type === 'room_door'
-                  ? '#10B981'
+                  ? '#4A5D23'
                   : wp.type === 'entrance'
-                  ? '#EF4444'
-                  : '#3B82F6';
+                  ? '#BA1A1A'
+                  : '#33450D';
               const letter =
                 wp.type === 'stairs'
                   ? 'S'
@@ -2370,7 +2385,7 @@ export default function CanvasManager({
                     fontSize={9 / scale}
                     fill="#FFFFFF"
                     fontStyle="bold"
-                    fontFamily="Inter, sans-serif"
+                    fontFamily="Instrument Sans, sans-serif"
                   />
                   <Text
                     x={-30 / scale}
@@ -2379,9 +2394,9 @@ export default function CanvasManager({
                     align="center"
                     text={`#${idx + 1}`}
                     fontSize={8 / scale}
-                    fill="#F1F5F9"
+                    fill="#1A1C1B"
                     fontStyle="bold"
-                    fontFamily="Inter, sans-serif"
+                    fontFamily="Fragment Mono, monospace"
                   />
                 </Group>
               );
@@ -2393,14 +2408,14 @@ export default function CanvasManager({
                 {/* Radar Pulse Halo */}
                 <Circle
                   radius={18 / scale}
-                  fill="rgba(59, 130, 246, 0.25)"
-                  stroke="#3B82F6"
+                  fill="rgba(209, 96, 61, 0.25)"
+                  stroke="#D1603D"
                   strokeWidth={1.5 / scale}
                 />
                 {/* Core Dot */}
                 <Circle
                   radius={7 / scale}
-                  fill="#2563EB"
+                  fill="#D1603D"
                   stroke="#FFFFFF"
                   strokeWidth={2.5 / scale}
                 />
@@ -2412,7 +2427,7 @@ export default function CanvasManager({
                   return (
                     <Line
                       points={[0, 0, Math.cos(hRad) * dist, Math.sin(hRad) * dist]}
-                      stroke="#38BDF8"
+                      stroke="#A23E1E"
                       strokeWidth={3 / scale}
                       lineCap="round"
                     />
@@ -2426,21 +2441,21 @@ export default function CanvasManager({
               <Group x={walkCaptureState.snappedEndNode.x} y={walkCaptureState.snappedEndNode.y}>
                 <Circle
                   radius={16 / scale}
-                  stroke="#10B981"
+                  stroke="#33450D"
                   strokeWidth={2.5 / scale}
                   dash={[4 / scale, 3 / scale]}
-                  fill="rgba(16, 185, 129, 0.2)"
+                  fill="rgba(74, 93, 35, 0.2)"
                 />
                 <Text
                   x={-50 / scale}
                   y={-24 / scale}
                   width={100 / scale}
                   align="center"
-                  text="🎯 SNAPPED END"
+                  text="SNAPPED END"
                   fontSize={8.5 / scale}
-                  fill="#34D399"
+                  fill="#33450D"
                   fontStyle="bold"
-                  fontFamily="Inter, sans-serif"
+                  fontFamily="Instrument Sans, sans-serif"
                 />
               </Group>
             )}
@@ -2491,62 +2506,62 @@ export default function CanvasManager({
       </Stage>
 
       {/* Floating Bottom Viewport Controls */}
-      <div className="floor-zoom absolute bottom-5 right-5 flex items-center gap-1.5 bg-white border border-border rounded-2xl p-1.5 shadow-md z-20 select-none">
+      <div className="floor-zoom absolute bottom-[72px] right-3 sm:right-4 flex items-center gap-1.5 bg-white border border-light-outline-variant rounded-full p-1 shadow-md z-20 select-none">
         <button
           onClick={() => zoomAtPointer(scale / 1.2)}
-          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low rounded-full transition-all cursor-pointer"
           title="Zoom Out (-)"
         >
-          <ZoomOut size={16} />
+          <ZoomOut size={15} />
         </button>
 
-        <span className="text-xs font-semibold px-2 text-text-secondary min-w-[52px] text-center font-mono">
+        <span className="text-xs font-semibold px-1.5 text-light-on-surface-variant min-w-[46px] text-center font-mono tabular-nums">
           {Math.round(scale * 100)}%
         </span>
 
         <button
           onClick={() => zoomAtPointer(scale * 1.2)}
-          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low rounded-full transition-all cursor-pointer"
           title="Zoom In (+)"
         >
-          <ZoomIn size={16} />
+          <ZoomIn size={15} />
         </button>
 
-        <div className="w-px h-5 bg-slate-50 mx-0.5" />
+        <div className="w-px h-4 bg-light-outline-variant mx-0.5" />
 
         <button
           onClick={() => {
             setScale(1);
             setPosition({ x: 0, y: 0 });
           }}
-          className="p-2 text-text-secondary hover:text-text-primary hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+          className="p-2 text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low rounded-full transition-all cursor-pointer"
           title="Reset View (100%)"
         >
-          <RotateCcw size={15} />
+          <RotateCcw size={14} />
         </button>
 
         <button
           onClick={handleFitToScreen}
-          className="p-2 text-blue-800 hover:text-blue-800 hover:bg-blue-500/10 rounded-xl transition-all cursor-pointer flex items-center gap-1 text-xs font-medium"
+          className="px-2.5 py-1.5 text-light-primary hover:bg-light-on-primary-container rounded-full transition-all cursor-pointer flex items-center gap-1 text-xs font-semibold"
           title="Fit Map to Screen"
         >
-          <Maximize2 size={15} />
+          <Maximize2 size={14} />
           <span className="hidden sm:inline">Fit</span>
         </button>
       </div>
 
-      {/* Helper Bar */}
-      <div className="floor-shortcuts absolute bottom-5 left-1/2 -translate-x-1/2 bg-white text-text-secondary text-xs px-4 py-2 rounded-full border border-border pointer-events-none z-10 flex items-center gap-3">
+      {/* Helper Bar (Desktop only, lifted cleanly above bottom CAD dock) */}
+      <div className="floor-shortcuts hidden lg:flex absolute bottom-[72px] left-4 bg-white text-light-on-surface-variant text-xs px-3.5 py-1.5 rounded-full border border-light-outline-variant pointer-events-none z-10 items-center gap-2.5 shadow-sm">
         <span>
-          <strong className="text-text-primary">Space+Drag</strong> or <strong className="text-text-primary">Middle-Click</strong> to Pan
+          <strong className="text-light-on-surface">Space+Drag</strong> to Pan
         </span>
-        <span>•</span>
+        <span>·</span>
         <span>
-          <strong className="text-text-primary">Click room</strong> to Select
+          <strong className="text-light-on-surface">Click element</strong> to Select
         </span>
-        <span>•</span>
+        <span>·</span>
         <span>
-          <strong className="text-text-primary">Delete / Backspace</strong> to Remove
+          <strong className="text-light-on-surface">Del</strong> to Remove
         </span>
       </div>
     </div>

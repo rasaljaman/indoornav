@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, DoorOpen, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, Footprints, ArrowRight, X, Layers } from 'lucide-react';
+import { ArrowLeft, DoorOpen, Loader2, ChevronDown, CheckCircle2, AlertTriangle, Compass, Route, ArrowRight, X, Layers, QrCode, Save } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { fetchAllOrgDataFromSupabase, getFloorDataFromOrgData } from '../../lib/offlineCache';
 import MapToolbar from '../../components/map/MapToolbar';
@@ -890,169 +890,198 @@ function FloorEditor() {
 
   handleSaveRef.current = handleSave;
 
-  if (loadError) return <main className="atlas"><h1>Floor unavailable</h1><p role="alert">{loadError}</p><button onClick={()=>navigate('/admin')}>Back to maps</button></main>;
+  if (loadError) {
+    return (
+      <main className="min-h-screen bg-light-surface text-light-on-surface flex flex-col items-center justify-center p-6 gap-3">
+        <h1 className="font-headline text-xl font-bold">Floor unavailable</h1>
+        <p role="alert" className="text-sm text-light-on-surface-variant">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => navigate('/admin')}
+          className="px-4 py-2.5 rounded-xl bg-light-primary text-white text-sm font-semibold cursor-pointer"
+        >
+          Back to maps
+        </button>
+      </main>
+    );
+  }
   if (loading) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center text-text-primary">
-        <Loader2 className="animate-spin mr-2 text-blue-500" />
-        <span className="text-text-secondary">Loading Map Editor...</span>
+      <div className="min-h-screen bg-light-surface flex items-center justify-center text-light-on-surface">
+        <Loader2 className="animate-spin mr-2 text-light-primary" />
+        <span className="text-light-on-surface-variant text-sm">Loading Floor Editor…</span>
       </div>
     );
   }
 
+  const totalElements = rooms.length + walls.length + doors.length + nodes.length;
+  const hasSelection = Boolean(selection.id || selection.ids?.size > 0);
+
   return (
-    <div className="floor-studio fixed inset-0 overflow-hidden bg-white text-text-primary" inert={saving || undefined}>
-      {/* Top Navbar overlay */}
-      <div className="floor-header absolute top-0 left-0 right-0 w-full h-16 bg-white border-b border-border flex items-center justify-between px-6 z-20 pointer-events-none">
-        <button
-          onClick={() => leaveFloor('/admin?building='+buildingId+'&org='+floorOrg)}
-          className="pointer-events-auto flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-xl border border-border text-sm font-medium cursor-pointer"
-        >
-          <ArrowLeft size={18} />
-          <span><span className="floor-back-prefix">Building </span>floors</span>
-        </button>
+    <div className="floor-studio fixed inset-0 overflow-hidden bg-light-surface-container-low text-light-on-surface font-body flex flex-col" inert={saving || undefined}>
+      {/* Minimal Top CAD Bar */}
+      <header className="relative z-30 h-14 bg-white border-b border-light-outline-variant px-2.5 flex items-center justify-between gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => leaveFloor(`/admin?building=${buildingId}&org=${floorOrg}`)}
+            aria-label="Back to building floors"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-surface-container-low text-light-on-surface cursor-pointer shrink-0"
+          >
+            <ArrowLeft size={19} />
+          </button>
 
-        <strong className="floor-mobile-name">{floorData?.name || 'Map editor'}</strong>
-        <button
-          type="button"
-          className="pointer-events-auto flex items-center gap-1.5 text-xs bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 rounded-xl border border-border cursor-pointer"
-          aria-pressed={elementsOpen}
-          onClick={() => { setElementsOpen((v) => !v); setOptionsOpen(false); }}
-          title="List, lock, or hide floor elements"
-        >
-          <Layers size={14} />
-          <span>Elements ({rooms.length + walls.length + doors.length + nodes.length})</span>
-        </button>
-        <button className="floor-options-toggle pointer-events-auto" aria-expanded={optionsOpen}
-          aria-controls="floor-options" onClick={() => setOptionsOpen(open => !open)}>
-          Options <ChevronDown size={16} />
-        </button>
-        {optionsOpen && <button className="floor-menu-dismiss" aria-label="Close floor options"
-          onClick={() => setOptionsOpen(false)} />}
-        <div id="floor-options" data-open={optionsOpen} className="pointer-events-auto flex items-center gap-3">
-          {/* Floor Selector */}
-          {allFloors.length > 1 && (
-            <div className="relative">
-              <button
-                onClick={() => setShowFloorPicker(!showFloorPicker)}
-                className="flex items-center gap-1.5 text-sm bg-slate-50 hover:bg-slate-100 px-3.5 py-1.5 rounded-xl border border-border transition-colors"
-              >
-                {floorData?.name || 'Floor'}
-                <ChevronDown size={14} />
-              </button>
-              {showFloorPicker && (
-                <div className="absolute top-full right-0 mt-2 bg-white border border-border rounded-xl p-1.5 min-w-[180px] z-50 shadow-md">
-                  {allFloors.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => {
-                        setShowFloorPicker(false);
-                        leaveFloor(`/admin/buildings/${buildingId}/floors/${f.id}/editor`);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
-                        f.id === floorId
-                          ? 'bg-blue-600/30 text-blue-800 font-semibold'
-                          : 'text-text-secondary hover:bg-slate-100 hover:text-text-primary'
-                      }`}
-                    >
-                      L{f.level} — {f.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <span className="font-semibold text-sm text-text-secondary">{floorData?.name || 'Map Editor'}</span>
-
-          {floorData?.real_width_m ? (
-            <span className="text-xs bg-green-500/20 text-green-800 border border-green-500/30 px-2.5 py-1 rounded-full font-medium">
-              Scale: {floorData.real_width_m.toFixed(1)}m ({((floorData.map_width || 1920) / floorData.real_width_m).toFixed(1)} px/m)
-            </span>
-          ) : (
+          {/* Floor Switcher Pill */}
+          <div className="relative min-w-0">
             <button
-              onClick={() => { setCurrentTool('scale'); setOptionsOpen(false); }}
-              className="text-xs bg-amber-500/20 text-amber-800 border border-amber-500/30 px-2.5 py-1 rounded-full hover:bg-amber-500/30 cursor-pointer font-medium"
+              type="button"
+              onClick={() => {
+                setShowFloorPicker((v) => !v);
+                setShowValidationDrawer(false);
+              }}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-full bg-light-surface-container border border-light-outline-variant text-xs font-semibold text-light-on-surface max-w-[155px] sm:max-w-[220px] cursor-pointer"
             >
-              <AlertTriangle size={13} className="inline" /> Set Scale
+              <span className="truncate">{floorData?.name || 'Floor Editor'}</span>
+              <ChevronDown size={14} className="text-light-on-surface-variant shrink-0" />
+            </button>
+
+            {showFloorPicker && (
+              <div className="absolute top-full left-0 mt-1.5 bg-white border border-light-outline-variant rounded-2xl p-1.5 min-w-[200px] z-50 shadow-xl">
+                {allFloors.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setShowFloorPicker(false);
+                      leaveFloor(`/admin/buildings/${buildingId}/floors/${f.id}/editor`);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      f.id === floorId
+                        ? 'bg-light-on-primary-container text-light-primary font-semibold'
+                        : 'text-light-on-surface hover:bg-light-surface-container-low'
+                    }`}
+                  >
+                    L{f.level} · {f.name}
+                  </button>
+                ))}
+                <div className="border-t border-light-outline-variant mt-1 pt-1 sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFloorPicker(false);
+                      leaveFloor(`/admin/buildings/${buildingId}/floors/${floorId}/print-qrs`);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-light-primary hover:bg-light-surface-container-low flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode size={14} /> Print QR Anchors
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Floor-Below Underlay Toggle */}
+          {belowFloorData && (
+            <button
+              type="button"
+              onClick={() => setLayers((prev) => ({ ...prev, belowFloor: prev.belowFloor === false }))}
+              aria-pressed={layers.belowFloor !== false}
+              title={`Toggle ${belowFloorData.floor.name} underlay`}
+              aria-label={`Toggle ${belowFloorData.floor.name} underlay`}
+              className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
+                layers.belowFloor !== false
+                  ? 'bg-light-on-primary-container border-light-primary/30 text-light-primary'
+                  : 'bg-light-surface-container-low border-light-outline-variant text-light-on-surface-variant'
+              }`}
+            >
+              <Layers size={17} />
             </button>
           )}
 
-          {/* Non-Blocking Graph Validation Badge & Drawer */}
-          <div className="relative pointer-events-auto">
+          {/* Graph Validation Status Pill */}
+          <div className="relative">
             <button
               id="graph-validation-badge"
-              onClick={() => setShowValidationDrawer((prev) => !prev)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              type="button"
+              onClick={() => {
+                setShowValidationDrawer((prev) => !prev);
+                setShowFloorPicker(false);
+              }}
+              className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                 graphValidation.warnings.length === 0
-                  ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 hover:bg-emerald-500/25'
-                  : 'bg-amber-500/20 border border-amber-500/40 text-amber-800 hover:bg-amber-500/30 shadow-lg shadow-amber-500/10'
+                  ? 'bg-success text-white'
+                  : 'bg-light-secondary-container text-light-on-secondary-container border border-light-secondary/40'
               }`}
-              title="Click to view corridor graph connectivity & reachability warnings"
+              title="Click to view corridor graph connectivity & reachability checks"
             >
               {graphValidation.warnings.length === 0 ? (
                 <>
-                  <CheckCircle2 size={14} className="text-emerald-800" />
-                  <span>Graph Valid</span>
+                  <CheckCircle2 size={14} />
+                  <span>Valid</span>
                 </>
               ) : (
                 <>
-                  <AlertTriangle size={14} className="text-amber-800" />
-                  <span>{graphValidation.warnings.length} Graph Warning{graphValidation.warnings.length > 1 ? 's' : ''}</span>
+                  <AlertTriangle size={14} />
+                  <span>{graphValidation.warnings.length}</span>
                 </>
               )}
             </button>
 
-            {/* Validation Warnings Dropdown Panel */}
             {showValidationDrawer && (
               <div
                 id="graph-validation-drawer"
-                className="absolute top-full right-0 mt-2 bg-white border border-border rounded-2xl p-3 w-[min(360px,92vw)] z-50 shadow-md pointer-events-auto"
+                className="absolute top-full right-0 mt-2 bg-white border border-light-outline-variant rounded-2xl p-3 w-[min(340px,92vw)] z-50 shadow-xl"
               >
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-border">
-                  <span className="text-xs font-bold text-text-secondary uppercase tracking-wider">
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-light-outline-variant">
+                  <span className="font-headline text-xs font-bold uppercase tracking-wider text-light-on-surface-variant">
                     Graph Validation
                   </span>
-                  <span className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
-                    graphValidation.warnings.length === 0
-                      ? 'bg-emerald-500/20 text-emerald-800'
-                      : 'bg-amber-500/20 text-amber-800'
-                  }`}>
-                    {graphValidation.warnings.length === 0 ? 'All Clear' : `${graphValidation.warnings.length} issue${graphValidation.warnings.length > 1 ? 's' : ''}`}
+                  <span
+                    className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                      graphValidation.warnings.length === 0
+                        ? 'bg-light-on-primary-container text-light-primary'
+                        : 'bg-light-secondary-container text-light-on-secondary-container'
+                    }`}
+                  >
+                    {graphValidation.warnings.length === 0
+                      ? 'All Clear'
+                      : `${graphValidation.warnings.length} issue${graphValidation.warnings.length > 1 ? 's' : ''}`}
                   </span>
                 </div>
 
                 {graphValidation.warnings.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-text-secondary">
-                    <CheckCircle2 size={24} className="mx-auto text-emerald-800 mb-1.5" />
-                    All rooms are reachable and corridor graph is fully connected.
+                  <div className="py-4 text-center text-xs text-light-on-surface-variant">
+                    <CheckCircle2 size={22} className="mx-auto text-success mb-1.5" />
+                    All spaces are reachable and the corridor network is connected.
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                     {graphValidation.warnings.map((w) => (
                       <div
                         key={w.id}
-                        className="p-2.5 rounded-xl bg-slate-50 border border-border hover:border-amber-500/40 transition-colors"
+                        className="p-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-light-secondary">
                             <AlertTriangle size={13} className="shrink-0" />
                             <span>{w.title}</span>
                           </div>
                           {w.elementId && (
                             <button
+                              type="button"
                               onClick={() => {
                                 handleSelect({ type: w.elementType || 'room', id: w.elementId });
                                 setShowValidationDrawer(false);
-                                setOptionsOpen(false);
                               }}
-                              className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 border border-blue-500/30 cursor-pointer font-medium"
+                              className="text-[10px] px-2 py-0.5 rounded-full bg-light-primary text-white font-semibold cursor-pointer"
                             >
                               Focus
                             </button>
                           )}
                         </div>
-                        <p className="text-[11px] text-text-secondary mt-1 leading-relaxed">
+                        <p className="text-[11px] text-light-on-surface-variant mt-1 leading-relaxed">
                           {w.message}
                         </p>
                       </div>
@@ -1063,21 +1092,10 @@ function FloorEditor() {
             )}
           </div>
 
-          {/* Floor Below Underlay Toggle */}
-          {belowFloorData && (
-            <label className="text-xs px-3 py-1.5 rounded-xl font-medium border bg-slate-50 hover:bg-slate-100 border-border text-text-secondary flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={layers.belowFloor !== false}
-                onChange={() => setLayers((prev) => ({ ...prev, belowFloor: prev.belowFloor === false }))}
-              />
-              <span>Show {belowFloorData.floor.name} shade</span>
-            </label>
-          )}
-
-          {/* Multi-Floor Route Simulation Button */}
+          {/* Simulate Route Pill */}
           <button
             id="simulate-route-btn"
+            type="button"
             onClick={() => {
               setOptionsOpen(false);
               setShowRouteModal(!showRouteModal);
@@ -1095,43 +1113,110 @@ function FloorEditor() {
                 handleComputeRoute(s, e);
               }
             }}
-            className={`text-xs px-3 py-1.5 rounded-xl font-medium border flex items-center gap-1.5 transition-all cursor-pointer ${
+            aria-label="Simulate route"
+            title="Simulate and verify multi-floor pathfinding"
+            className={`inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
               showRouteModal || (simulatedRoute && !simulatedRoute.error)
-                ? 'bg-blue-600/30 border-blue-500/60 text-blue-800 shadow-lg shadow-blue-500/10'
-                : 'bg-slate-50 hover:bg-slate-100 border-border text-text-secondary'
+                ? 'bg-light-secondary-container border-light-secondary text-light-on-secondary-container'
+                : 'bg-light-surface-container-low border-light-outline-variant text-light-on-surface hover:bg-light-surface-container'
             }`}
-            title="Simulate and verify multi-floor pathfinding between rooms and nodes"
           >
-            <Compass size={14} className={simulatedRoute && !simulatedRoute.error ? 'text-blue-800' : 'text-text-secondary'} />
-            <span>{simulatedRoute && !simulatedRoute.error ? `Route: ${simulatedRoute.totalNodes} Nodes` : 'Simulate Route'}</span>
-          </button>
-
-          <button
-            onClick={() => leaveFloor(`/admin/buildings/${buildingId}/floors/${floorId}/print-qrs`)}
-            className="text-xs text-white bg-accent-blue hover:bg-blue-800 px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer"
-          >
-            Print QRs
-          </button>
-
-          {/* Saving Status Badge */}
-          {saving && (
-            <span className="text-xs text-blue-800 flex items-center bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20">
-              <Loader2 className="animate-spin w-3.5 h-3.5 mr-1.5" /> Saving...
+            <Route size={16} />
+            <span className="hidden md:inline">
+              {simulatedRoute && !simulatedRoute.error ? `${simulatedRoute.totalNodes} Nodes` : 'Simulate'}
             </span>
-          )}
+          </button>
 
-          {saveSuccessNotice && (
-            <span className="text-xs text-green-800 flex items-center bg-green-500/10 px-3 py-1.5 rounded-xl border border-green-500/20 animate-fadeIn">
-              <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" /> Saved!
+          {/* Desktop Print QRs Button */}
+          <button
+            type="button"
+            onClick={() => leaveFloor(`/admin/buildings/${buildingId}/floors/${floorId}/print-qrs`)}
+            className="hidden sm:inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full bg-light-surface-container-low border border-light-outline-variant text-xs font-semibold text-light-on-surface hover:bg-light-surface-container cursor-pointer"
+          >
+            <QrCode size={14} className="text-light-primary" />
+            <span>Print QRs</span>
+          </button>
+
+          {/* Primary Save Button */}
+          <button
+            id="save-map-button"
+            data-testid="save-map-button"
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="inline-flex items-center gap-1 min-h-[36px] px-3.5 rounded-full bg-light-primary hover:bg-light-primary-container text-white font-label text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>Saving…</span>
+              </>
+            ) : saveSuccessNotice ? (
+              <>
+                <CheckCircle2 size={14} />
+                <span>Saved</span>
+              </>
+            ) : (
+              <>
+                <Save size={14} />
+                <span>{hasUnsavedChanges ? 'Save*' : 'Save'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Canvas Floating Scale & Quick Triggers */}
+      <div className="fixed top-16 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+        {floorData?.real_width_m ? (
+          <button
+            type="button"
+            onClick={() => setCurrentTool('scale')}
+            title="Click to recalibrate scale"
+            className="pointer-events-auto font-mono text-xs px-3 py-1.5 rounded-full bg-white border border-light-outline-variant text-light-on-surface tabular-nums shadow-sm hover:border-light-primary cursor-pointer"
+          >
+            {pixelsPerMeter.toFixed(0)} px/m
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCurrentTool('scale')}
+            className="pointer-events-auto inline-flex items-center gap-1 text-xs bg-light-secondary-container text-light-on-secondary-container border border-light-secondary/40 px-3 py-1.5 rounded-full shadow-sm font-semibold cursor-pointer"
+          >
+            <AlertTriangle size={13} /> Set scale
+          </button>
+        )}
+
+        <div className="flex items-center gap-1.5 pointer-events-auto">
+          <button
+            type="button"
+            aria-pressed={elementsOpen}
+            onClick={() => setElementsOpen((v) => !v)}
+            className={`min-h-[34px] px-3 rounded-full border shadow-sm font-label text-xs font-semibold transition-colors cursor-pointer ${
+              elementsOpen
+                ? 'bg-light-primary text-white border-light-primary'
+                : 'bg-white text-light-on-surface border-light-outline-variant hover:bg-light-surface-container-low'
+            }`}
+          >
+            Elements ({totalElements})
+          </button>
+          {hasSelection && (
+            <span className="min-h-[34px] px-3 inline-flex items-center rounded-full bg-light-secondary text-white shadow-sm font-label text-xs font-semibold">
+              Inspecting
             </span>
           )}
         </div>
       </div>
 
-      {/* Left Toolbar */}
-      <MapToolbar roomType={roomType} setRoomType={setRoomType}
+      {/* Bottom CAD Tool Dock */}
+      <MapToolbar
+        roomType={roomType}
+        setRoomType={setRoomType}
         currentTool={currentTool}
-        setTool={tool => { setOptionsOpen(false); setCurrentTool(tool); }}
+        setTool={(tool) => {
+          setOptionsOpen(false);
+          setCurrentTool(tool);
+        }}
         nodeType={nodeType}
         setNodeType={setNodeType}
         onSave={handleSave}
@@ -1152,56 +1237,59 @@ function FloorEditor() {
       />
 
       {/* Interactive Konva Canvas */}
-      <CanvasManager roomType={roomType}
-        currentTool={currentTool}
-        onSwitchTool={setCurrentTool}
-        nodeType={nodeType}
-        blueprintUrl={blueprintUrl}
-        rooms={rooms}
-        nodes={nodes}
-        edges={edges}
-        qrPoints={qrPoints}
-        walls={walls}
-        doors={doors}
-        layers={layers}
-        pixelsPerMeter={pixelsPerMeter}
-        siteContext={siteContext}
-        belowFloorData={layers.belowFloor !== false ? belowFloorData : null}
-        lockedIds={lockedIds}
-        hiddenIds={hiddenIds}
-        selection={selection}
-        onSelect={handleSelect}
-        onRoomsChange={handleRoomsChange}
-        onNodesChange={handleNodesChange}
-        onEdgesChange={handleEdgesChange}
-        onWallsChange={handleWallsChange}
-        onDoorsChange={handleDoorsChange}
-        onAddDoorWithSuggestion={handleAddDoorWithSuggestion}
-        onScaleCalibrated={handleScaleCalibrated}
-        onNodeQrClick={handleToggleQr}
-        onDeleteSelected={handleDeleteSelected}
-        gridVisible={gridVisible}
-        gridSize={gridSize}
-        snapEnabled={snapEnabled}
-        onRoomLiveUpdate={setLiveReshapingRoom}
-        routeHighlightNodeIds={simulatedRoute?.path || []}
-        walkCaptureState={{
-          active: currentTool === 'walk',
-          startAnchor: walkStartAnchor,
-          facingAngle: walkFacingAngle,
-          trailPoints: walkTrailPoints,
-          waypoints: walkWaypoints,
-          currentPos: walkCurrentPos,
-          currentHeading: walkCurrentHeading,
-          phase: walkPhase,
-          useDriftCorrection: walkUseDriftCorrection,
-          correctedData: walkCorrectedData,
-          snappedEndNode: walkSnappedEndNode,
-        }}
-        onWalkAnchorSelect={(anchor) => {
-          if (walkPhase === 'setup') setWalkStartAnchor(anchor);
-        }}
-      />
+      <div className="relative flex-1 min-h-0">
+        <CanvasManager
+          roomType={roomType}
+          currentTool={currentTool}
+          onSwitchTool={setCurrentTool}
+          nodeType={nodeType}
+          blueprintUrl={blueprintUrl}
+          rooms={rooms}
+          nodes={nodes}
+          edges={edges}
+          qrPoints={qrPoints}
+          walls={walls}
+          doors={doors}
+          layers={layers}
+          pixelsPerMeter={pixelsPerMeter}
+          siteContext={siteContext}
+          belowFloorData={layers.belowFloor !== false ? belowFloorData : null}
+          lockedIds={lockedIds}
+          hiddenIds={hiddenIds}
+          selection={selection}
+          onSelect={handleSelect}
+          onRoomsChange={handleRoomsChange}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={handleEdgesChange}
+          onWallsChange={handleWallsChange}
+          onDoorsChange={handleDoorsChange}
+          onAddDoorWithSuggestion={handleAddDoorWithSuggestion}
+          onScaleCalibrated={handleScaleCalibrated}
+          onNodeQrClick={handleToggleQr}
+          onDeleteSelected={handleDeleteSelected}
+          gridVisible={gridVisible}
+          gridSize={gridSize}
+          snapEnabled={snapEnabled}
+          onRoomLiveUpdate={setLiveReshapingRoom}
+          routeHighlightNodeIds={simulatedRoute?.path || []}
+          walkCaptureState={{
+            active: currentTool === 'walk',
+            startAnchor: walkStartAnchor,
+            facingAngle: walkFacingAngle,
+            trailPoints: walkTrailPoints,
+            waypoints: walkWaypoints,
+            currentPos: walkCurrentPos,
+            currentHeading: walkCurrentHeading,
+            phase: walkPhase,
+            useDriftCorrection: walkUseDriftCorrection,
+            correctedData: walkCorrectedData,
+            snappedEndNode: walkSnappedEndNode,
+          }}
+          onWalkAnchorSelect={(anchor) => {
+            if (walkPhase === 'setup') setWalkStartAnchor(anchor);
+          }}
+        />
+      </div>
 
       {/* Unified Element Properties Inspector Panel */}
       <ElementPropertiesPanel
@@ -1294,6 +1382,9 @@ function FloorEditor() {
           hiddenIds={hiddenIds}
           onSelect={(sel) => {
             setSelection({ type: sel.type, id: sel.id, ids: new Set([sel.id]), items: [] });
+            if (window.innerWidth < 768) {
+              setElementsOpen(false);
+            }
           }}
           onToggleLock={toggleLockId}
           onToggleHide={toggleHideId}
@@ -1303,24 +1394,26 @@ function FloorEditor() {
 
       {/* Floating Prompt: Add Corridor Node at Door */}
       {doorNodeSuggestion && (
-        <div className="floor-door-prompt absolute bottom-6 right-6 z-40 bg-white border border-blue-500/40 rounded-2xl p-4 shadow-md flex items-center gap-4 animate-fadeIn">
+        <div className="floor-door-prompt fixed bottom-20 right-4 z-40 bg-white border border-light-outline-variant rounded-2xl p-3.5 shadow-xl flex items-center gap-3 animate-fadeIn">
           <div className="flex items-center gap-2.5">
-            <DoorOpen size={20} />
+            <DoorOpen size={19} className="text-light-primary" />
             <div>
-              <div className="text-sm font-semibold text-text-primary">Door Placed</div>
-              <div className="text-xs text-text-secondary">Add a corridor node at this door position?</div>
+              <div className="text-xs font-semibold text-light-on-surface">Door Placed</div>
+              <div className="text-[11px] text-light-on-surface-variant">Add a corridor waypoint at this door?</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={handleAcceptDoorNode}
-              className="px-3.5 py-1.5 bg-accent-blue hover:bg-blue-800 text-white rounded-xl text-xs font-semibold shadow-md transition-colors cursor-pointer"
+              className="px-3 py-1.5 bg-light-primary hover:bg-light-primary-container text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               Add Node
             </button>
             <button
+              type="button"
               onClick={handleDismissDoorNode}
-              className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-text-secondary hover:text-text-primary rounded-xl text-xs font-medium transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant rounded-xl text-xs font-medium transition-colors cursor-pointer"
             >
               Dismiss
             </button>
@@ -1388,34 +1481,35 @@ function FloorEditor() {
 
       {/* Route Simulation / Multi-Floor Pathfinding Modal */}
       {showRouteModal && (
-        <div id="route-simulation-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white border border-blue-500/30 rounded-3xl w-full max-w-2xl overflow-hidden shadow-md flex flex-col max-h-[88vh]">
+        <div id="route-simulation-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white border border-light-outline-variant rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-slate-50">
-              <div className="flex items-center gap-2.5">
-                <Compass className="w-5 h-5 text-blue-800" />
-                <h3 className="font-semibold text-text-primary text-base">Multi-Floor Route Simulator</h3>
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-light-outline-variant bg-light-surface">
+              <div className="flex items-center gap-2">
+                <Compass className="w-5 h-5 text-light-primary" />
+                <h3 className="font-headline font-bold text-light-on-surface text-base">Multi-Floor Route Simulator</h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowRouteModal(false)}
-                className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-slate-100 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container transition-colors cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 space-y-6 overflow-y-auto flex-1">
+            <div className="p-5 space-y-5 overflow-y-auto flex-1">
               {/* Origin and Destination pickers */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Start Location Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-border space-y-3">
+                <div className="p-4 rounded-2xl bg-light-surface-container-low border border-light-outline-variant space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">Start Origin</span>
-                    <span className="text-[11px] text-text-secondary">Step 1</span>
+                    <span className="text-xs font-bold text-light-primary uppercase tracking-wider">Start Origin</span>
+                    <span className="text-[11px] text-light-on-surface-variant">Step 1</span>
                   </div>
                   <div>
-                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Floor</label>
+                    <label className="text-[11px] text-light-on-surface-variant block mb-1 font-medium">Floor</label>
                     <select
                       value={routeStart.floorId || floorId}
                       onChange={(e) => {
@@ -1425,7 +1519,7 @@ function FloorEditor() {
                         setRouteStart(s);
                         handleComputeRoute(s, routeEnd);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-white border border-light-outline-variant rounded-xl text-light-on-surface outline-none focus:border-light-primary"
                     >
                       {allFloors.map((f) => (
                         <option key={f.id} value={f.id}>{f.name} (Level {f.level})</option>
@@ -1433,7 +1527,7 @@ function FloorEditor() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Room</label>
+                    <label className="text-[11px] text-light-on-surface-variant block mb-1 font-medium">Space</label>
                     <select
                       value={routeStart.id}
                       onChange={(e) => {
@@ -1441,9 +1535,9 @@ function FloorEditor() {
                         setRouteStart(s);
                         handleComputeRoute(s, routeEnd);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-white border border-light-outline-variant rounded-xl text-light-on-surface outline-none focus:border-light-primary"
                     >
-                      <option value="">Select Starting Room...</option>
+                      <option value="">Select Starting Space…</option>
                       {allBuildingRooms
                         .filter((r) => r.floor_id === (routeStart.floorId || floorId))
                         .map((r) => (
@@ -1454,13 +1548,13 @@ function FloorEditor() {
                 </div>
 
                 {/* Destination Location Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-border space-y-3">
+                <div className="p-4 rounded-2xl bg-light-surface-container-low border border-light-outline-variant space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Destination</span>
-                    <span className="text-[11px] text-text-secondary">Final Target</span>
+                    <span className="text-xs font-bold text-light-secondary uppercase tracking-wider">Destination</span>
+                    <span className="text-[11px] text-light-on-surface-variant">Final Target</span>
                   </div>
                   <div>
-                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Floor</label>
+                    <label className="text-[11px] text-light-on-surface-variant block mb-1 font-medium">Floor</label>
                     <select
                       value={routeEnd.floorId}
                       onChange={(e) => {
@@ -1470,7 +1564,7 @@ function FloorEditor() {
                         setRouteEnd(endObj);
                         handleComputeRoute(routeStart, endObj);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-white border border-light-outline-variant rounded-xl text-light-on-surface outline-none focus:border-light-primary"
                     >
                       {allFloors.map((f) => (
                         <option key={f.id} value={f.id}>{f.name} (Level {f.level})</option>
@@ -1478,7 +1572,7 @@ function FloorEditor() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-text-secondary block mb-1 font-medium">Room</label>
+                    <label className="text-[11px] text-light-on-surface-variant block mb-1 font-medium">Space</label>
                     <select
                       value={routeEnd.id}
                       onChange={(e) => {
@@ -1486,9 +1580,9 @@ function FloorEditor() {
                         setRouteEnd(endObj);
                         handleComputeRoute(routeStart, endObj);
                       }}
-                      className="w-full text-xs px-3 py-2 bg-slate-50 border border-border rounded-xl text-text-primary outline-none focus:border-blue-500"
+                      className="w-full text-xs px-3 py-2 bg-white border border-light-outline-variant rounded-xl text-light-on-surface outline-none focus:border-light-primary"
                     >
-                      <option value="">Select Destination Room...</option>
+                      <option value="">Select Destination Space…</option>
                       {allBuildingRooms
                         .filter((r) => r.floor_id === routeEnd.floorId)
                         .map((r) => (
@@ -1503,34 +1597,34 @@ function FloorEditor() {
               {simulatedRoute && (
                 <div className="space-y-4">
                   {simulatedRoute.error ? (
-                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs flex items-center gap-2">
+                    <div className="p-4 rounded-2xl bg-light-secondary-container border border-light-secondary/40 text-light-on-secondary-container text-xs flex items-center gap-2">
                       <AlertTriangle size={16} className="shrink-0" />
                       <span>{simulatedRoute.error}</span>
                     </div>
                   ) : (
                     <>
                       {/* Summary Badges */}
-                      <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs">
-                        <span className="px-2.5 py-1 rounded-lg bg-blue-500/20 text-blue-800 font-semibold">
-                          ✓ {simulatedRoute.totalNodes} Nodes in Path
+                      <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-light-surface-container-low border border-light-outline-variant text-xs">
+                        <span className="px-2.5 py-1 rounded-full bg-light-primary text-white font-semibold">
+                          ✓ {simulatedRoute.totalNodes} Nodes
                         </span>
                         {simulatedRoute.crossesFloors ? (
-                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-800 font-semibold flex items-center gap-1">
-                            🪜 Crosses {simulatedRoute.floorSegments.length} Floors via {simulatedRoute.connectorsUsed?.map((c) => c.type.toUpperCase()).join(', ') || 'STAIRS'}
+                          <span className="px-2.5 py-1 rounded-full bg-light-on-primary-container text-light-primary font-semibold">
+                            Crosses {simulatedRoute.floorSegments.length} Floors via {simulatedRoute.connectorsUsed?.map((c) => c.type.toUpperCase()).join(', ') || 'STAIRS'}
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-800 font-semibold">
+                          <span className="px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface font-semibold">
                             Single Floor Route
                           </span>
                         )}
-                        <span className="text-text-secondary ml-auto text-[11px]">
-                          Route highlighted on canvas
+                        <span className="text-light-on-surface-variant ml-auto text-[11px]">
+                          Highlighted on canvas
                         </span>
                       </div>
 
                       {/* Turn-by-Turn Path Sequence */}
-                      <div id="route-node-sequence-list" className="rounded-2xl bg-slate-50 border border-border p-3 max-h-[240px] overflow-y-auto space-y-1.5">
-                        <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-2">
+                      <div id="route-node-sequence-list" className="rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-3 max-h-[240px] overflow-y-auto space-y-1.5">
+                        <div className="text-[11px] font-bold text-light-on-surface-variant uppercase tracking-wider mb-2">
                           Turn-by-Turn Path Sequence:
                         </div>
                         {simulatedRoute.pathNodes?.map((n, idx) => {
@@ -1541,27 +1635,27 @@ function FloorEditor() {
                           return (
                             <div key={n.id} className="space-y-1.5">
                               {crossesHere && (
-                                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-800 text-xs font-bold flex items-center gap-2 my-1 shadow-md">
-                                  <ArrowRight size={16} />
-                                  <span>CROSS-FLOOR CONNECTOR: {allFloors.find(f => f.id === prev.floor_id)?.name || 'Floor 1'} ➔ {fl?.name || 'Floor 2'} via STAIRS</span>
+                                <div className="p-2.5 rounded-xl bg-light-secondary-container border border-light-secondary/40 text-light-on-secondary-container text-xs font-bold flex items-center gap-2 my-1">
+                                  <ArrowRight size={15} />
+                                  <span>CROSS-FLOOR CONNECTOR: {allFloors.find(f => f.id === prev.floor_id)?.name || 'Floor 1'} → {fl?.name || 'Floor 2'}</span>
                                 </div>
                               )}
                               <div className={`p-2 rounded-xl text-xs flex items-center justify-between ${
-                                n.floor_id === floorId ? 'bg-blue-500/15 border border-blue-500/30 text-blue-800' : 'bg-slate-50 border border-border text-text-secondary'
+                                n.floor_id === floorId ? 'bg-light-on-primary-container/60 border border-light-primary/30 text-light-primary' : 'bg-white border border-light-outline-variant text-light-on-surface-variant'
                               }`}>
                                 <div className="flex items-center gap-2">
-                                  <span className="w-5 h-5 rounded-full bg-slate-50 text-text-secondary flex items-center justify-center text-[10px] font-bold">
+                                  <span className="w-5 h-5 rounded-full bg-light-surface-container text-light-on-surface flex items-center justify-center text-[10px] font-bold">
                                     {idx + 1}
                                   </span>
-                                  <span className="font-semibold text-text-primary">
-                                    {n.type === 'stairs' ? '🪜 Stairs Node' : n.type === 'room_door' ? '🚪 Door Node' : 'Corridor Node'}
+                                  <span className="font-semibold text-light-on-surface">
+                                    {n.type === 'stairs' ? 'Stairs Node' : n.type === 'lift' ? 'Lift Node' : n.type === 'room_door' ? 'Door Node' : 'Corridor Node'}
                                   </span>
-                                  <span className="text-[11px] text-text-secondary">
+                                  <span className="text-[11px] text-light-on-surface-variant">
                                     ({fl?.name || 'Floor'})
                                   </span>
                                 </div>
-                                <span className="text-[10px] font-mono text-text-secondary">
-                                  Node ID: {n.id.slice(0, 8)}... at ({n.x}, {n.y})
+                                <span className="text-[10px] font-mono text-light-on-surface-variant">
+                                  {n.id.slice(0, 8)} · ({Math.round(n.x)}, {Math.round(n.y)})
                                 </span>
                               </div>
                             </div>
@@ -1570,28 +1664,30 @@ function FloorEditor() {
                       </div>
 
                       {/* Quick Floor View Switches */}
-                      <div className="flex items-center justify-between pt-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-text-secondary">Switch Floor View:</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs text-light-on-surface-variant">Switch Floor:</span>
                           {simulatedRoute.floorSegments?.map((seg) => (
                             <button
                               key={seg.floorId}
+                              type="button"
                               onClick={() => {
                                 leaveFloor(`/admin/buildings/${buildingId}/floors/${seg.floorId}/editor`);
                               }}
-                              className={`text-xs px-3 py-1.5 rounded-xl font-medium border cursor-pointer transition-colors ${
+                              className={`text-xs px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition-colors ${
                                 seg.floorId === floorId
-                                  ? 'bg-blue-600 text-white border-blue-500'
-                                  : 'bg-slate-50 hover:bg-slate-100 text-text-secondary border-border'
+                                  ? 'bg-light-primary text-white border-light-primary'
+                                  : 'bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface border-light-outline-variant'
                               }`}
                             >
-                              {seg.floorName} {seg.floorId === floorId ? '(Active Canvas)' : ''}
+                              {seg.floorName}
                             </button>
                           ))}
                         </div>
                         <button
+                          type="button"
                           onClick={() => setSimulatedRoute(null)}
-                          className="text-xs text-text-secondary hover:text-red-800 cursor-pointer"
+                          className="text-xs text-light-error font-semibold hover:underline cursor-pointer"
                         >
                           Clear Route
                         </button>

@@ -82,7 +82,7 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Lock size={16} className="text-amber-700" />
+            <Lock size={16} style={{ color: '#A23E1E' }} />
             <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>{title} (Locked)</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
@@ -104,9 +104,9 @@ export default function ElementPropertiesPanel({
               gap: '6px',
               padding: '9px 12px',
               borderRadius: '10px',
-              border: '1px solid #d97706',
-              background: 'rgba(217, 119, 6, 0.12)',
-              color: '#b45309',
+              border: '1px solid #A23E1E',
+              background: '#FFDBD1',
+              color: '#5F1600',
               fontWeight: 600,
               fontSize: '0.84rem',
               cursor: 'pointer',
@@ -135,7 +135,7 @@ export default function ElementPropertiesPanel({
         {/* Header */}
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Layers size={16} className="text-blue-700" />
+            <Layers size={16} style={{ color: '#33450D' }} />
             <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Multi-Selection</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close / Deselect All">
@@ -144,8 +144,8 @@ export default function ElementPropertiesPanel({
         </div>
 
         {/* Count Summary */}
-        <div style={{ marginBottom: '14px', padding: '10px', background: 'rgba(59, 130, 246, 0.1)', borderRadius: '10px', border: '1px solid rgba(59, 130, 246, 0.25)' }}>
-          <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--color-accent-blue)' }}>
+        <div style={{ marginBottom: '14px', padding: '10px', background: '#F4F4F1', borderRadius: '10px', border: '1px solid #C6C8B8' }}>
+          <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#33450D' }}>
             {selectedCount} elements selected
           </div>
           <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
@@ -219,7 +219,7 @@ export default function ElementPropertiesPanel({
             {selectedRooms.map((r) => (
               <div key={r.id} style={itemRowStyle}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--color-text-primary)' }}>
-                  <Tag size={12} className="text-blue-700" />
+                  <Tag size={12} style={{ color: '#33450D' }} />
                   {r.name}
                 </span>
                 <button
@@ -234,7 +234,7 @@ export default function ElementPropertiesPanel({
             {selectedNodes.map((n) => (
               <div key={n.id} style={itemRowStyle}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--color-text-primary)' }}>
-                  <Compass size={12} className="text-orange-700" />
+                  <Compass size={12} style={{ color: '#A23E1E' }} />
                   {n.type} ({Math.round(n.x)}, {Math.round(n.y)})
                 </span>
                 <button
@@ -249,7 +249,7 @@ export default function ElementPropertiesPanel({
             {selectedEdges.map((e) => (
               <div key={e.id} style={itemRowStyle}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--color-text-primary)' }}>
-                  <Link2 size={12} className="text-cyan-400" />
+                  <Link2 size={12} style={{ color: '#52652A' }} />
                   Path segment
                 </span>
                 <button
@@ -295,8 +295,8 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Tag size={16} className="text-blue-700" />
-            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Room Properties</h3>
+            <Tag size={16} style={{ color: '#33450D' }} />
+            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Space Properties</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
             <X size={16} />
@@ -439,8 +439,8 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Compass size={16} className="text-orange-700" />
-            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Node Properties</h3>
+            <Compass size={16} style={{ color: '#A23E1E' }} />
+            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Waypoint Properties</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
             <X size={16} />
@@ -492,15 +492,15 @@ export default function ElementPropertiesPanel({
         <div style={{ marginBottom: '20px', padding: '12px', background: 'var(--color-bg-tertiary)', borderRadius: '10px', border: '1px solid var(--color-border)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
             <span style={{ fontSize: '0.8rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <QrCode size={14} className="text-purple-700" />
+              <QrCode size={14} style={{ color: '#A23E1E' }} />
               QR Checkpoint
             </span>
             <span style={{
               fontSize: '0.7rem',
               padding: '2px 6px',
               borderRadius: '4px',
-              background: hasQr ? 'rgba(139, 92, 246, 0.2)' : 'var(--color-bg-tertiary)',
-              color: hasQr ? '#623ca2' : 'var(--color-text-secondary)'
+              background: hasQr ? '#FFDBD1' : 'var(--color-bg-tertiary)',
+              color: hasQr ? '#5F1600' : 'var(--color-text-secondary)'
             }}>
               {hasQr ? 'Assigned' : 'None'}
             </span>
@@ -509,13 +509,13 @@ export default function ElementPropertiesPanel({
             onClick={() => onToggleQr(node.id)}
             style={{
               width: '100%',
-              padding: '6px 10px',
-              borderRadius: '6px',
-              background: hasQr ? 'rgba(239, 68, 68, 0.15)' : 'rgba(139, 92, 246, 0.2)',
-              border: hasQr ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid rgba(139, 92, 246, 0.4)',
-              color: hasQr ? 'var(--color-error)' : '#623ca2',
+              padding: '7px 10px',
+              borderRadius: '8px',
+              background: hasQr ? '#FFDAD6' : '#E2FAAF',
+              border: hasQr ? '1px solid #BA1A1A' : '1px solid #33450D',
+              color: hasQr ? '#93000A' : '#33450D',
               fontSize: '0.75rem',
-              fontWeight: 500,
+              fontWeight: 600,
               cursor: 'pointer',
               fontFamily: 'inherit',
             }}
@@ -526,10 +526,10 @@ export default function ElementPropertiesPanel({
 
         {/* Multi-Floor Connector (for stairs, lift, ramp) */}
         {['stairs', 'lift', 'ramp'].includes(node.type) && (
-          <div style={{ marginBottom: '20px', padding: '12px', background: 'rgba(59, 130, 246, 0.05)', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
+          <div style={{ marginBottom: '20px', padding: '12px', background: '#F4F4F1', borderRadius: '12px', border: '1px solid #C6C8B8' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px' }}>
-              <ArrowUpDown size={15} className="text-blue-700" />
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--color-accent-blue)' }}>
+              <ArrowUpDown size={15} style={{ color: '#33450D' }} />
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#33450D' }}>
                 Multi-Floor Connector
               </span>
             </div>
@@ -646,11 +646,11 @@ export default function ElementPropertiesPanel({
                         }
                       }}
                       style={{
-                        padding: '6px 10px',
-                        background: 'rgba(59, 130, 246, 0.25)',
-                        border: '1px solid rgba(59, 130, 246, 0.4)',
-                        borderRadius: '6px',
-                        color: 'var(--color-accent-blue)',
+                        padding: '7px 10px',
+                        background: '#33450D',
+                        border: 'none',
+                        borderRadius: '8px',
+                        color: '#FFFFFF',
                         fontSize: '0.75rem',
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -700,8 +700,8 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Link2 size={16} className="text-blue-700" />
-            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Path Segment</h3>
+            <Link2 size={16} style={{ color: '#52652A' }} />
+            <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Corridor Segment</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
             <X size={16} />
@@ -709,16 +709,16 @@ export default function ElementPropertiesPanel({
         </div>
 
         {/* Real-World Distance Readout & A* Pathfinding Confirmation */}
-        <div style={{ marginBottom: '16px', padding: '12px', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '10px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
-          <label style={{ ...labelStyle, color: 'var(--color-accent-blue)' }}>Real-World Distance</label>
-          <div id="edge-distance-m" style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-accent-blue)' }}>
+        <div style={{ marginBottom: '16px', padding: '12px', background: '#F4F4F1', borderRadius: '10px', border: '1px solid #C6C8B8' }}>
+          <label style={{ ...labelStyle, color: '#33450D' }}>Real-World Distance</label>
+          <div id="edge-distance-m" style={{ fontSize: '1.25rem', fontWeight: 700, color: '#33450D', fontFamily: 'Fragment Mono, monospace' }}>
             {meterDist} <span style={{ fontSize: '0.85rem', fontWeight: 400, color: 'var(--color-text-secondary)' }}>meters</span>
           </div>
           <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
             {Math.round(pixelDist)} canvas pixels ({pixelsPerMeter.toFixed(1)} px/m)
           </div>
-          <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(59, 130, 246, 0.15)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: '0.7rem', color: 'var(--color-success)', fontWeight: 600 }}>
+          <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #C6C8B8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '0.7rem', color: '#2E6F40', fontWeight: 600 }}>
               ✓ Used by A* Pathfinding (Metric Weight: {edge.weight ? `${edge.weight}m` : `${meterDist}m`})
             </span>
           </div>
@@ -760,7 +760,7 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <BrickWall size={16} className="text-amber-700" />
+            <BrickWall size={16} style={{ color: '#A23E1E' }} />
             <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Wall Properties</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
@@ -822,9 +822,10 @@ export default function ElementPropertiesPanel({
                   cursor: 'pointer',
                   flex: 1,
                   justifyContent: 'center',
-                  background: wallAnchor === mode ? 'rgba(37, 99, 235, 0.14)' : undefined,
-                  borderColor: wallAnchor === mode ? '#2563EB' : undefined,
-                  color: wallAnchor === mode ? '#1D4ED8' : undefined,
+                  background: wallAnchor === mode ? '#33450D' : '#FFFFFF',
+                  border: wallAnchor === mode ? '1px solid #33450D' : '1px solid #C6C8B8',
+                  color: wallAnchor === mode ? '#FFFFFF' : '#45483C',
+                  fontWeight: 600,
                 }}
               >
                 {mode === 'start' ? 'Extend end' : 'From center'}
@@ -885,7 +886,7 @@ export default function ElementPropertiesPanel({
       <div className="floor-inspector" style={panelContainerStyle}>
         <div style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <DoorOpen size={16} className="text-emerald-700" />
+            <DoorOpen size={16} style={{ color: '#4A5D23' }} />
             <h3 style={{ fontWeight: 600, fontSize: '0.95rem' }}>Door Properties</h3>
           </div>
           <button onClick={onClose} style={closeButtonStyle} title="Close Panel">
@@ -918,7 +919,7 @@ export default function ElementPropertiesPanel({
             max="90"
             value={posPercent}
             onChange={(e) => onUpdateDoor && onUpdateDoor({ ...door, position_along_wall: parseFloat(e.target.value) / 100 })}
-            style={{ width: '100%', accentColor: '#3B82F6' }}
+            style={{ width: '100%', accentColor: '#33450D' }}
           />
         </div>
 
@@ -940,9 +941,9 @@ export default function ElementPropertiesPanel({
                   borderRadius: '8px',
                   fontSize: '0.72rem',
                   fontWeight: door.swing_direction === dir.id ? 600 : 400,
-                  border: door.swing_direction === dir.id ? '1px solid #3B82F6' : '1px solid var(--color-border)',
-                  background: door.swing_direction === dir.id ? 'rgba(59, 130, 246, 0.2)' : 'var(--color-bg-tertiary)',
-                  color: door.swing_direction === dir.id ? 'var(--color-accent-blue)' : 'var(--color-text-secondary)',
+                  border: door.swing_direction === dir.id ? '1px solid #33450D' : '1px solid var(--color-border)',
+                  background: door.swing_direction === dir.id ? '#E2FAAF' : 'var(--color-bg-tertiary)',
+                  color: door.swing_direction === dir.id ? '#33450D' : 'var(--color-text-secondary)',
                   cursor: 'pointer',
                 }}
               >
@@ -960,11 +961,11 @@ export default function ElementPropertiesPanel({
               width: '100%',
               padding: '8px 12px',
               borderRadius: '8px',
-              background: 'rgba(59, 130, 246, 0.15)',
-              border: '1px solid rgba(59, 130, 246, 0.3)',
-              color: 'var(--color-accent-blue)',
+              background: '#E2FAAF',
+              border: '1px solid #33450D',
+              color: '#33450D',
               fontSize: '0.78rem',
-              fontWeight: 500,
+              fontWeight: 600,
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -994,21 +995,20 @@ export default function ElementPropertiesPanel({
 
 // Styles
 const panelContainerStyle = {
-  position: 'absolute',
-  top: 'var(--inspector-top, 80px)',
-  gridRow: '2',
-  right: '16px',
+  position: 'fixed',
+  top: '108px',
+  right: '12px',
   width: '300px',
-  maxWidth: 'calc(100vw - 30px)',
-  maxHeight: 'calc(100dvh - 105px)',
+  maxWidth: 'calc(100vw - 24px)',
+  maxHeight: 'calc(100dvh - 186px)',
   overflowY: 'auto',
-  background: 'var(--color-bg-secondary)',
-  border: '1px solid var(--color-border)',
+  background: '#FFFFFF',
+  border: '1px solid #C6C8B8',
   borderRadius: '16px',
-  padding: '18px',
-  zIndex: 30,
-  boxShadow: 'var(--panel-shadow)',
-  color: 'var(--color-text-primary)',
+  padding: '16px',
+  zIndex: 35,
+  boxShadow: '0 10px 28px rgba(26, 28, 27, 0.14)',
+  color: '#1A1C1B',
 };
 
 const headerStyle = {

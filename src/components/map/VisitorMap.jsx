@@ -54,29 +54,29 @@ function getWallSegmentsWithDoors(wall, wallDoors) {
   return segments;
 }
 
-// Google Maps Aesthetic Theme
+// IndoorNav Architectural Theme
 const THEME = {
-  background: '#e9edf2',
+  background: '#F4F4F1',
   rooms: {
-    washroom: { fill: '#BDE3F4', stroke: '#90C7DF' },
-    entrance: { fill: '#F9E5A3', stroke: '#E3C966' },
-    stairs: { fill: '#D3D3D3', stroke: '#A9A9A9' },
-    lift: { fill: '#D3D3D3', stroke: '#A9A9A9' },
-    office: { fill: '#F2ECE4', stroke: '#E8EAED' },
-    department: { fill: '#E6E1D8', stroke: '#D7D1C6' },
-    lab: { fill: '#F2ECE4', stroke: '#E8EAED' },
-    other: { fill: '#F8F9FA', stroke: '#E8EAED' }
+    washroom: { fill: '#E2FAAF', stroke: '#C6C8B8' },
+    entrance: { fill: '#FFDBD1', stroke: '#C6C8B8' },
+    stairs: { fill: '#E8E8E5', stroke: '#C6C8B8' },
+    lift: { fill: '#E2FAAF', stroke: '#C6C8B8' },
+    office: { fill: '#FFFFFF', stroke: '#C6C8B8' },
+    department: { fill: '#F9F9F6', stroke: '#C6C8B8' },
+    lab: { fill: '#EEEEEB', stroke: '#C6C8B8' },
+    other: { fill: '#F9F9F6', stroke: '#C6C8B8' }
   },
   path: {
-    color: '#8AB4F8',
+    color: '#52652A',
     width: 6,
     outline: '#FFFFFF',
     outlineWidth: 10
   },
   route: {
-    color: '#097aff', // Blue route
+    color: '#D1603D',
     width: 8,
-    glow: '#60A5FA',
+    glow: '#FFDBD1',
     glowWidth: 16
   }
 };
@@ -438,13 +438,13 @@ export default function VisitorMap({
                     onTap={()=>onPickRoom?.(room)}
                     fill={room.color || style.fill}
                     stroke={style.stroke}
-                    shadowColor="#41546c"
-                    shadowOpacity={0.18}
+                    shadowColor="#1A1C1B"
+                    shadowOpacity={0.08}
                     shadowBlur={2 / scale}
-                    shadowOffsetY={2 / scale}
-                    strokeWidth={2 / scale}
+                    shadowOffsetY={1 / scale}
+                    strokeWidth={1.5 / scale}
                     closed
-                    opacity={0.88}
+                    opacity={0.94}
                     tension={0}
                   />
                 );
@@ -465,7 +465,7 @@ export default function VisitorMap({
                       <Line
                         key={`${wall.id}-seg-${sIdx}`}
                         points={[seg.x1, seg.y1, seg.x2, seg.y2]}
-                        stroke="#1E293B"
+                        stroke="#1A1C1B"
                         strokeWidth={thickness}
                         lineCap="round"
                         lineJoin="round"
@@ -480,7 +480,7 @@ export default function VisitorMap({
 
           <Group listening={false}>{edges.map(edge=>{
             const a=nodeIndex.get(edge.from_node), b=nodeIndex.get(edge.to_node);
-            return a && b && <Line key={edge.id} points={[a.x,a.y,b.x,b.y]} stroke="#7c958d" opacity={0.62} strokeWidth={2/scale} dash={[4/scale,4/scale]} />;
+            return a && b && <Line key={edge.id} points={[a.x,a.y,b.x,b.y]} stroke="#52652A" opacity={0.42} strokeWidth={2/scale} dash={[4/scale,4/scale]} />;
           })}</Group>
           {/* Rooms - Pass 2: Labels (rendered in dedicated group above all room polygons for maximum contrast) */}
           <Group id="room-labels">
@@ -505,8 +505,8 @@ export default function VisitorMap({
                   verticalAlign="middle"
                   text={room.name}
                   fontSize={canvasFontSize}
-                  fill="#111827"
-                  fontFamily="Inter, system-ui, -apple-system, sans-serif"
+                  fill="#1A1C1B"
+                  fontFamily="Instrument Sans, system-ui, sans-serif"
                   fontStyle="bold"
                   listening={false}
                 />
@@ -514,9 +514,9 @@ export default function VisitorMap({
             })}
           </Group>
 
-          {/* Alternate Route Overlay (Google Maps-style secondary option) */}
+          {/* Alternate Route Overlay */}
           {alternateRoutePoints.length > 2 && (
-            <Group opacity={0.78} listening={false}>
+            <Group opacity={0.82} listening={false}>
               <Line
                 points={alternateRoutePoints}
                 stroke="#FFFFFF"
@@ -526,7 +526,7 @@ export default function VisitorMap({
               />
               <Line
                 points={alternateRoutePoints}
-                stroke="#64748B"
+                stroke="#52652A"
                 strokeWidth={4 / scale}
                 lineCap="round"
                 lineJoin="round"
@@ -535,8 +535,8 @@ export default function VisitorMap({
             </Group>
           )}
 
-          {/* Active Route Overlay (Shortening behind the user) */}
-          {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#16a365" stroke="white" strokeWidth={2/scale} listening={false}/>}
+          {/* Active Route Overlay */}
+          {target && <Circle x={target.x} y={target.y} radius={7/scale} fill="#A23E1E" stroke="white" strokeWidth={2/scale} listening={false}/>}
           {routePoints.length > 2 && (
             <Group>
               <Line
@@ -568,19 +568,20 @@ export default function VisitorMap({
                     <Circle
                       x={node.x}
                       y={node.y - (10 / scale)}
-                      radius={6 / scale}
-                      fill="#147c50"
+                      radius={6.5 / scale}
+                      fill="#A23E1E"
                       stroke="#FFFFFF"
                       strokeWidth={2 / scale}
                       listening={false}
                     />
                     <Text
-                      x={node.x - (15 / scale)}
+                      x={node.x - (18 / scale)}
                       y={node.y + (5 / scale)}
                       text={target?.id===node.id ? "Destination" : "Continue"}
                       fontSize={10 / scale}
-                      fill="#147c50"
+                      fill="#A23E1E"
                       fontStyle="bold"
+                      fontFamily="Instrument Sans, sans-serif"
                       listening={false}
                     />
                   </Group>
@@ -600,7 +601,7 @@ export default function VisitorMap({
                 radius={42 / scale}
                 angle={60}
                 rotation={wedgeRotation}
-                fill="rgba(59, 130, 246, 0.22)"
+                fill="rgba(209, 96, 61, 0.22)"
                 listening={false}
               />}
 
@@ -609,8 +610,8 @@ export default function VisitorMap({
                 x={displayPos.x}
                 y={displayPos.y}
                 radius={pulseRadius / scale}
-                fill="rgba(59, 130, 246, 0.2)"
-                stroke="rgba(59, 130, 246, 0.4)"
+                fill="rgba(209, 96, 61, 0.18)"
+                stroke="rgba(209, 96, 61, 0.45)"
                 strokeWidth={1 / scale}
                 listening={false}
               />
@@ -621,17 +622,17 @@ export default function VisitorMap({
                 y={displayPos.y}
                 radius={7 / scale}
                 fill="#FFFFFF"
-                shadowColor="rgba(0, 0, 0, 0.35)"
+                shadowColor="rgba(26, 28, 27, 0.3)"
                 shadowBlur={4}
                 listening={false}
               />
 
-              {/* Vibrant Blue Location Dot */}
+              {/* Terracotta Live Location Dot */}
               <Circle
                 x={displayPos.x}
                 y={displayPos.y}
                 radius={5 / scale}
-                fill="#2563EB"
+                fill="#D1603D"
                 listening={false}
               />
 
@@ -641,8 +642,9 @@ export default function VisitorMap({
                 y={displayPos.y + (10 / scale)}
                 text={walking ? "You" : "Start"}
                 fontSize={10 / scale}
-                fill="#1D4ED8"
+                fill="#A23E1E"
                 fontStyle="bold"
+                fontFamily="Instrument Sans, sans-serif"
                 listening={false}
               />
             </Group>

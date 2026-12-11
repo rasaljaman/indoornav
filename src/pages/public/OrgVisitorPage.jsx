@@ -3,10 +3,28 @@ import { useWalkingScreen } from '../../lib/useWalkingScreen';
 import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import WalkCalibration from '../../components/map/WalkCalibration';
 import PhoneMotionCheck from '../../components/map/PhoneMotionCheck';
-import BuildingThumbnail from '../../components/ui/BuildingThumbnail';
+import { BrandLogo } from '../../components/ui/BrandMark';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Building2, Check, ChevronRight, DoorOpen, Layers, Map, MapPin, QrCode, Route, Search } from 'lucide-react';
+import {
+  ArrowLeft,
+  Building2,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  DoorOpen,
+  Footprints,
+  Layers,
+  Map as MapIcon,
+  MapPin,
+  Minus,
+  Plus,
+  QrCode,
+  Route,
+  Search,
+  X,
+} from 'lucide-react';
 import CompoundMap from '../../components/map/CompoundMap';
 import VisitorMap from '../../components/map/VisitorMap';
 import QRScanner from '../../components/scanner/QRScanner';
@@ -30,39 +48,58 @@ import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
 const EMPTY = [];
+
+function floorBadge(f) {
+  const n = (f.name || '').toLowerCase();
+  if (f.level === 0 || n.includes('ground')) return 'G';
+  if (f.level != null) return f.level > 0 ? `F${f.level}` : `B${Math.abs(f.level)}`;
+  return (f.name || '?').slice(0, 3).toUpperCase();
+}
+
+function estimateWalkMins(metres) {
+  if (!Number.isFinite(metres) || metres <= 0) return null;
+  return Math.max(1, Math.round(metres / 72));
+}
+
 export default function OrgVisitorPage() {
   const { orgSlug } = useParams();
   const [params] = useSearchParams();
-  if (params.get('check') === 'motion') return <PhoneMotionCheck mapUrl={'/' + encodeURIComponent(orgSlug)} />;
+  if (params.get('check') === 'motion') {
+    return <PhoneMotionCheck mapUrl={'/' + encodeURIComponent(orgSlug)} />;
+  }
   return <VenueView key={orgSlug} slug={orgSlug} />;
 }
 
 function VenueView({ slug }) {
   const [params] = useSearchParams();
   const loc = params.get('loc');
-  const [data, setData] = useState(null),
-    [layer, setLayer] = useState(null),
-    [error, setError] = useState('');
-  const [cached, setCached] = useState(false),
-    [online, setOnline] = useState(navigator.onLine);
-  const [query, setQuery] = useState(''),
-    [selected, setSelected] = useState(null),
-    [from, setFrom] = useState(null),
-    [to, setTo] = useState(null);
-  const [avoidStairs, setAvoidStairs] = useState(false),
-    [avoidLift, setAvoidLift] = useState(false),
-    [routeMode, setRouteMode] = useState('auto'),
-    [scanner, setScanner] = useState(false),
-    [notice, setNotice] = useState('');
-  const [anchor, setAnchor] = useState(null),
-    [live, setLive] = useState(null),
-    [tracking, setTracking] = useState(false);
+  const [data, setData] = useState(null);
+  const [layer, setLayer] = useState(null);
+  const [error, setError] = useState('');
+  const [cached, setCached] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [from, setFrom] = useState(null);
+  const [to, setTo] = useState(null);
+  const [avoidStairs, setAvoidStairs] = useState(false);
+  const [avoidLift, setAvoidLift] = useState(false);
+  const [routeMode, setRouteMode] = useState('auto');
+  const [scanner, setScanner] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [anchor, setAnchor] = useState(null);
+  const [live, setLive] = useState(null);
+  const [tracking, setTracking] = useState(false);
   const [searchGroup, setSearchGroup] = useState('All');
   const [alignment, setAlignment] = useState(null);
+  const [sheetState, setSheetState] = useState('default'); // 'peek' | 'default' | 'expanded'
   const [stride, setStride] = useWalkingStepLength();
   const tracker = useRef(null);
+
   useWalkingScreen(tracking && live?.status !== 'paused');
   useEffect(() => listenNetworkStatus(setOnline), []);
+
   useEffect(() => {
     let active = true;
     loadOrgDataOfflineFirst(slug, supabase)
@@ -80,31 +117,36 @@ function VenueView({ slug }) {
       active = false;
     };
   }, [slug]);
+
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
-  const anchorLevel = venue?.levels.find(level => level.id === anchor?.floor_id);
+  const anchorLevel = venue?.levels.find((level) => level.id === anchor?.floor_id);
   const anchorScale = anchorLevel?.id.startsWith('grounds/')
     ? 1
     : anchorLevel?.real_width_m > 0
       ? anchorLevel.map_width / anchorLevel.real_width_m
       : DEFAULT_FLOOR_PPM;
   const measured = Number.isFinite(anchorScale) && anchorScale > 0;
+
   const anchorAt = useCallback((n, place) => {
-    setAnchor({...n});
+    setAnchor({ ...n });
     setTracking(false);
     setAlignment(null);
     setLive(null);
     setLayer(n.floor_id);
     setSelected(null);
     setQuery('');
+    setSearchOpen(false);
     setNotice('');
     setFrom(place || { nodeId: n.id, layer: n.floor_id, name: n.label || 'Scanned location' });
   }, []);
+
   useEffect(() => {
     if (!data || !loc) return;
     const node = data.nodes.find((n) => n.id === loc);
     if (node) anchorAt(node);
     else setNotice('This QR location is missing from this organization’s map.');
   }, [loc, data, anchorAt]);
+
   const scan = useCallback(
     (value) => {
       setScanner(false);
@@ -114,11 +156,12 @@ function VenueView({ slug }) {
     },
     [data, anchorAt],
   );
+
   useEffect(() => {
     if (!anchor || !venue) return;
     const t = new PositionTracker({
       constrainToGraph: true,
-      nodes: venue.nodes.filter(n => n.floor_id === anchor.floor_id),
+      nodes: venue.nodes.filter((n) => n.floor_id === anchor.floor_id),
       edges: venue.edges,
       pixelsPerMeter: measured ? anchorScale : 1,
     });
@@ -132,22 +175,26 @@ function VenueView({ slug }) {
       tracker.current = null;
     };
   }, [anchor, venue, anchorScale, measured]);
+
   useEffect(() => {
     tracker.current?.setStepLength(stride);
   }, [stride, anchor]);
-  const floors = data?.floors || EMPTY,
-    compounds = data?.compounds || EMPTY,
-    features = data?.features || EMPTY;
+
+  const floors = data?.floors || EMPTY;
+  const compounds = data?.compounds || EMPTY;
+  const features = data?.features || EMPTY;
   const floor = floors.find((f) => f.id === layer);
   const building = data?.buildings.find((b) => b.id === floor?.building_id);
   const footprint = features.find((f) => f.kind === 'building' && f.building_id === building?.id);
   const compound = compounds.find(
     (c) => outdoorLayer(c.id) === layer || c.id === footprint?.compound_id,
   );
+
   const floorMap = useMemo(
     () => (data && floor ? getFloorDataFromOrgData(data, floor.id) : null),
     [data, floor],
   );
+
   const stairsRoute = useMemo(
     () => (venue && !avoidStairs ? routeVenue(venue, from, to, { avoidStairs: false, avoidLift: true }) : null),
     [venue, from, to, avoidStairs],
@@ -160,11 +207,13 @@ function VenueView({ slug }) {
     () => (venue ? routeVenue(venue, from, to, { avoidStairs, avoidLift }) : null),
     [venue, from, to, avoidStairs, avoidLift],
   );
+
   const hasBothVerticalOptions =
     !avoidStairs &&
     !avoidLift &&
     Boolean(stairsRoute?.connectorsUsed?.some((c) => c.type === 'stairs')) &&
     Boolean(liftRoute?.connectorsUsed?.some((c) => c.type === 'lift' || c.type === 'elevator'));
+
   const route = useMemo(() => {
     if (avoidStairs && !avoidLift) return liftRoute || defaultRoute;
     if (avoidLift && !avoidStairs) return stairsRoute || defaultRoute;
@@ -172,10 +221,12 @@ function VenueView({ slug }) {
     if (hasBothVerticalOptions && routeMode === 'stairs') return stairsRoute;
     return defaultRoute;
   }, [avoidStairs, avoidLift, hasBothVerticalOptions, routeMode, liftRoute, stairsRoute, defaultRoute]);
+
   const totalRouteMetres = (r) =>
     r?.floorSegments?.length && r.floorSegments.every((s) => Number.isFinite(s.metres))
-      ? r.floorSegments.reduce((sum, segment) => sum + segment.metres, 0)
+      ? r.floorSegments.reduce((sum, seg) => sum + seg.metres, 0)
       : null;
+
   const altRoute =
     hasBothVerticalOptions && routeMode === 'auto'
       ? route === stairsRoute
@@ -189,6 +240,7 @@ function VenueView({ slug }) {
     route?.floorSegments[sectionIndex]?.floorId === layer
       ? route.floorSegments[sectionIndex]
       : route?.floorSegments.find((s) => s.floorId === layer);
+
   const floorNodes = useMemo(
     () =>
       floorMap
@@ -196,31 +248,46 @@ function VenueView({ slug }) {
         : EMPTY,
     [floorMap, segment],
   );
+
   const results = useMemo(() => {
-    if (!venue || !query.trim()) return EMPTY;
-    const words = query.toLowerCase().trim().split(/\s+/);
+    if (!venue) return EMPTY;
+    const hasQuery = Boolean(query.trim());
+    if (!hasQuery && !searchOpen) return EMPTY;
+    const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
     return venue.places
-      .filter(p => searchGroup === 'All' || (searchGroup === 'Rooms' ? p.room : searchGroup === 'Buildings' ? p.category === 'Building' : !p.room && p.category !== 'Building'))
       .filter((p) =>
+        searchGroup === 'All' ||
+        (searchGroup === 'Rooms'
+          ? p.room
+          : searchGroup === 'Buildings'
+            ? p.category === 'Building'
+            : !p.room && p.category !== 'Building'),
+      )
+      .filter((p) =>
+        words.length === 0 ||
         words.every((w) => (p.name + ' ' + p.category + ' ' + p.detail).toLowerCase().includes(w)),
       )
       .slice(0, 35);
-  }, [venue, query, searchGroup]);
+  }, [venue, query, searchGroup, searchOpen]);
+
   function openBuilding(id) {
-    const f = groundFloor(floors.filter((f) => f.building_id === id));
+    const f = groundFloor(floors.filter((fl) => fl.building_id === id));
     if (f) {
       setLayer(f.id);
       setNotice('');
     } else setNotice('No floors have been mapped for this building yet.');
   }
+
   function choose(p, open = true) {
     if (!p) return;
     setSelected(p);
     setQuery('');
+    setSearchOpen(false);
     setNotice('');
     setLayer(p.layer);
     if (open && p.feature?.kind === 'building') openBuilding(p.feature.building_id);
   }
+
   function pin(point) {
     const radius = floor
       ? floor.real_width_m
@@ -234,6 +301,9 @@ function VenueView({ slug }) {
       setNotice('Tap a mapped path or select a named place.');
     }
   }
+
+  const endpoint = (p) => p?.pin || venue?.nodes.find((n) => n.id === p?.nodeId);
+
   function setEndpoint(start) {
     if (start) {
       const startPoint = endpoint(selected);
@@ -253,10 +323,11 @@ function VenueView({ slug }) {
     setSelected(null);
     setNotice('');
   }
-  const endpoint = (p) => p?.pin || venue?.nodes.find((n) => n.id === p?.nodeId);
+
   const end = endpoint(to);
-  const endFloor = floors.find(f=>f.id===end?.floor_id);
+  const endFloor = floors.find((f) => f.id === end?.floor_id);
   const directionPoint = !tracking && live?.floor_id === anchor?.floor_id ? live : null;
+
   const walkingDirections = useMemo(() => {
     if (!anchor || !venue) return [];
     const point = directionPoint || anchor;
@@ -268,12 +339,20 @@ function VenueView({ slug }) {
         if (edge.to_node === nodeId) exits.add(edge.from_node);
       }
     }
-    return venue.nodes.filter(n => exits.has(n.id) && n.floor_id === anchor.floor_id &&
-      (n.x !== point.x || n.y !== point.y)).map(n => {
-      const angle = Math.round(mapBearing(point, n)) % 360;
-      const direction = ['Up','Upper right','Right','Lower right','Down','Lower left','Left','Upper left'][Math.round(angle / 45) % 8];
-      return { id: n.id, angle, label: n.label ? n.label + ' · ' + direction : direction + ' · ' + angle + '°' };
-    });
+    return venue.nodes
+      .filter(
+        (n) =>
+          exits.has(n.id) &&
+          n.floor_id === anchor.floor_id &&
+          (n.x !== point.x || n.y !== point.y),
+      )
+      .map((n) => {
+        const angle = Math.round(mapBearing(point, n)) % 360;
+        const direction = ['Up', 'Upper right', 'Right', 'Lower right', 'Down', 'Lower left', 'Left', 'Upper left'][
+          Math.round(angle / 45) % 8
+        ];
+        return { id: n.id, angle, label: n.label ? `${n.label} · ${direction}` : `${direction} · ${angle}°` };
+      });
   }, [anchor, venue, directionPoint]);
 
   async function startWalking(heading) {
@@ -302,88 +381,765 @@ function VenueView({ slug }) {
     live &&
     end &&
     route &&
-    (live.nodeId === end.id || live.edgeNodes?.includes(end.id) ||
-      (to?.pin && (to.pin.edgeNodes.includes(live.nodeId) || to.pin.edgeNodes.every(id => live.edgeNodes?.includes(id))))) &&
+    (live.nodeId === end.id ||
+      live.edgeNodes?.includes(end.id) ||
+      (to?.pin &&
+        (to.pin.edgeNodes.includes(live.nodeId) ||
+          to.pin.edgeNodes.every((id) => live.edgeNodes?.includes(id))))) &&
     live.floor_id === end.floor_id &&
     Math.hypot(live.x - end.x, live.y - end.y) <
       (endFloor?.real_width_m
-        ? (endFloor.map_width / endFloor.real_width_m) * stride / 2
-        : end.floor_id.startsWith('grounds/') ? stride / 2 : 20);
-  if (!data)
+        ? ((endFloor.map_width / endFloor.real_width_m) * stride) / 2
+        : end.floor_id.startsWith('grounds/')
+          ? stride / 2
+          : 20);
+
+  if (!data) {
     return (
-      <main className="atlas">
-        <h1>Visitor map</h1>
-        <p role="status">{error || 'Loading the grounds and floor plans…'}</p>
-        {error && <button onClick={() => window.location.reload()}>Try again</button>}
-      </main>
+      <div className="min-h-screen bg-light-surface text-light-on-surface font-body px-4 py-6 flex flex-col justify-between max-w-md mx-auto">
+        <header className="flex items-center gap-2">
+          <BrandLogo className="w-7 h-8 text-light-primary shrink-0" />
+          <span className="font-headline text-[20px] font-semibold tracking-tight">IndoorNav</span>
+        </header>
+        <main className="my-auto rounded-2xl bg-white border border-light-outline-variant p-6 text-center flex flex-col gap-3">
+          <h1 className="font-headline text-xl font-bold">Visitor map</h1>
+          <p role="status" className="text-sm text-light-on-surface-variant">
+            {error || 'Loading the grounds and floor plans…'}
+          </p>
+          {error && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-primary min-h-[44px]"
+            >
+              Try again
+            </button>
+          )}
+        </main>
+        <footer className="text-center">
+          <Link to="/" className="text-sm font-semibold text-light-primary hover:underline">
+            Back to directory
+          </Link>
+        </footer>
+      </div>
     );
+  }
+
   const listedBuildings = data.buildings.filter(
     (b) =>
       !compound ||
-      features.some(
-        (f) => f.kind === 'building' && f.compound_id === compound.id && f.building_id === b.id,
-      ) ||
+      features.some((f) => f.kind === 'building' && f.compound_id === compound.id && f.building_id === b.id) ||
       !features.some((f) => f.kind === 'building' && f.building_id === b.id),
   );
+
+  const buildingFloors = building
+    ? [...floors.filter((f) => f.building_id === building.id)].sort((a, b) => (b.level ?? 0) - (a.level ?? 0))
+    : EMPTY;
+
   const layerName = (id) => venue.levels.find((l) => l.id === id)?.name || 'Map';
+
+  const stairsMetres = totalRouteMetres(stairsRoute);
+  const liftMetres = totalRouteMetres(liftRoute);
+  const activeIsStairs = route === stairsRoute;
+  const activeIsLift = route === liftRoute;
+
+  const statusDotClass = !online ? 'bg-light-secondary' : cached ? 'bg-success' : 'bg-success';
+  const statusLabel = !online ? 'Offline' : cached ? 'Offline ready' : 'Live map';
+
+  const showResultsDropdown = searchOpen || Boolean(query.trim());
+
+  const adjustStride = (delta) => {
+    setStride((prev) => {
+      const next = Math.round(Math.max(0.25, Math.min(1.5, prev + delta)) * 100) / 100;
+      return next;
+    });
+  };
+
+  function renderPanelBody() {
+    return (
+      <div className="flex flex-col gap-3">
+        {notice && (
+          <div role="status" className="rounded-xl bg-light-surface-container border border-light-outline-variant px-3 py-2 text-xs text-light-on-surface">
+            {notice}
+          </div>
+        )}
+
+        {/* Selected Place Details */}
+        {selected && (
+          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <MapPin size={18} className="text-light-secondary shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h2 className="font-headline text-base font-semibold text-light-on-surface truncate">
+                    {selected.name}
+                  </h2>
+                  <p className="text-xs text-light-on-surface-variant truncate">
+                    {selected.detail || layerName(selected.layer)} · {selected.category || 'Path location'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close place panel"
+                onClick={() => setSelected(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-light-on-surface-variant hover:bg-white cursor-pointer shrink-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {selected.nodeId ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEndpoint(true)}
+                  className="min-h-[42px] px-3 rounded-xl bg-white border border-light-outline-variant text-light-on-surface font-label text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
+                >
+                  Start here
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEndpoint(false)}
+                  className="min-h-[42px] px-3 rounded-xl bg-light-primary text-light-on-primary font-label text-xs font-semibold hover:bg-light-primary-container cursor-pointer"
+                >
+                  Directions here
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs text-light-on-surface-variant">
+                Walking access has not been mapped for this place yet.
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Route Origin -> Destination + Dual Vertical Cards */}
+        {(from || to) && (
+          <section className="flex flex-col gap-2.5">
+            {(arrival || (anchor && !to)) && (
+              <div className="flex items-center gap-2 rounded-xl bg-light-on-primary-container px-3 py-2 text-xs font-semibold text-light-primary">
+                <span className="w-6 h-6 rounded-full bg-light-primary text-white flex items-center justify-center shrink-0">
+                  <Check size={14} />
+                </span>
+                <span>{arrival ? 'You have arrived at your destination' : 'Location anchored from QR / point'}</span>
+              </div>
+            )}
+
+            <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3 flex items-start justify-between gap-2">
+              <div className="flex flex-col gap-1.5 min-w-0 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-light-primary shrink-0" aria-hidden="true" />
+                  <span className="text-light-on-surface-variant shrink-0">From:</span>
+                  <span className="font-semibold text-light-on-surface truncate">
+                    {from?.name || 'Choose a start'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin size={13} className="text-light-secondary shrink-0" aria-hidden="true" />
+                  <span className="text-light-on-surface-variant shrink-0">To:</span>
+                  <span className="font-semibold text-light-on-surface truncate">
+                    {to?.name || 'Choose a destination'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFrom(null);
+                  setTo(null);
+                  setSelected(null);
+                  setAnchor(null);
+                  setLive(null);
+                  setTracking(false);
+                }}
+                className="shrink-0 min-h-[34px] px-3 rounded-lg bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface hover:bg-light-surface-container cursor-pointer"
+              >
+                {arrival ? 'Done' : 'Clear'}
+              </button>
+            </div>
+
+            {/* Dual Vertical Route Selector Cards */}
+            {hasBothVerticalOptions ? (
+              <div className="grid grid-cols-2 gap-2 items-stretch">
+                <button
+                  type="button"
+                  aria-pressed={activeIsStairs}
+                  onClick={() => setRouteMode(routeMode === 'stairs' ? 'auto' : 'stairs')}
+                  className={`text-left p-2.5 rounded-xl flex flex-col justify-between gap-1 transition-colors cursor-pointer ${
+                    activeIsStairs
+                      ? 'bg-light-secondary-container border-2 border-light-secondary text-light-on-secondary-container'
+                      : 'bg-light-surface-container-low border border-light-outline-variant text-light-on-surface hover:border-light-primary'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-label text-xs font-semibold">Via Stairs</span>
+                    <Layers size={14} className={activeIsStairs ? 'text-light-secondary' : 'text-light-on-surface-variant'} />
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    {estimateWalkMins(stairsMetres) !== null && (
+                      <span className="font-headline text-base font-bold tabular-nums">
+                        {estimateWalkMins(stairsMetres)} min
+                      </span>
+                    )}
+                    <span className="font-mono text-xs tabular-nums opacity-85">
+                      {stairsMetres !== null ? `${stairsMetres} m` : 'Mapped'}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={activeIsLift}
+                  onClick={() => setRouteMode(routeMode === 'lift' ? 'auto' : 'lift')}
+                  className={`text-left p-2.5 rounded-xl flex flex-col justify-between gap-1 transition-colors cursor-pointer ${
+                    activeIsLift
+                      ? 'bg-light-secondary-container border-2 border-light-secondary text-light-on-secondary-container'
+                      : 'bg-light-surface-container-low border border-light-outline-variant text-light-on-surface hover:border-light-primary'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-label text-xs font-semibold">Via Lift</span>
+                    <Layers size={14} className={activeIsLift ? 'text-light-primary' : 'text-light-on-surface-variant'} />
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    {estimateWalkMins(liftMetres) !== null && (
+                      <span className="font-headline text-base font-bold tabular-nums">
+                        {estimateWalkMins(liftMetres)} min
+                      </span>
+                    )}
+                    <span className="font-mono text-xs tabular-nums opacity-85">
+                      {liftMetres !== null ? `${liftMetres} m` : 'Mapped'}
+                    </span>
+                  </div>
+                </button>
+              </div>
+            ) : (
+              routeMetres !== null && (
+                <div className="flex items-center justify-between rounded-xl bg-light-secondary-container/70 border border-light-secondary/30 px-3 py-2 text-light-on-secondary-container">
+                  <span className="flex items-center gap-1.5 font-label text-xs font-semibold">
+                    <Route size={15} className="text-light-secondary" />
+                    Route distance
+                  </span>
+                  <span className="font-mono text-xs font-semibold tabular-nums">
+                    {estimateWalkMins(routeMetres) ? `${estimateWalkMins(routeMetres)} min · ` : ''}
+                    {routeMetres} m
+                  </span>
+                </div>
+              )
+            )}
+
+            {/* Accessibility Toggles */}
+            <div className="flex items-center gap-4 px-0.5">
+              <label className="inline-flex items-center gap-1.5 min-h-[34px] text-xs font-medium text-light-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={avoidStairs}
+                  onChange={(e) => {
+                    setAvoidStairs(e.target.checked);
+                    if (e.target.checked) setRouteMode('auto');
+                  }}
+                  className="w-4 h-4 rounded accent-light-primary"
+                />
+                Avoid stairs
+              </label>
+              <label className="inline-flex items-center gap-1.5 min-h-[34px] text-xs font-medium text-light-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={avoidLift}
+                  onChange={(e) => {
+                    setAvoidLift(e.target.checked);
+                    if (e.target.checked) setRouteMode('auto');
+                  }}
+                  className="w-4 h-4 rounded accent-light-primary"
+                />
+                Avoid lift
+              </label>
+            </div>
+
+            {(!route && from && to) && (
+              <p role="status" className="text-xs text-light-secondary font-medium">
+                No connected walking route is mapped between these places.
+              </p>
+            )}
+
+            {/* Multi-floor Route Step Pills */}
+            {route && route.floorSegments.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {route.floorSegments.map((s, i) => {
+                    const activeSeg = segment === s;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        aria-pressed={activeSeg}
+                        onClick={() => {
+                          setSectionIndex(i);
+                          setLayer(s.floorId);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          activeSeg
+                            ? 'bg-light-primary text-white border-light-primary'
+                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant hover:bg-light-surface-container'
+                        }`}
+                      >
+                        {i + 1}. {s.floorName}
+                        {s.metres > 0 ? ` · ${s.metres} m` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+                {route.connectorsUsed.map((c, i) => (
+                  <small key={i} className="text-[11px] text-light-on-surface-variant">
+                    {c.type === 'entrance' ? 'Pass through the building entrance' : `Take the ${c.type}`} ·{' '}
+                    {c.fromFloorName} → {c.toFloorName}
+                  </small>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Expandable Live Walking Dot (Dead-Reckoning) Controls */}
+        {anchor && (
+          <details
+            className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2"
+            open={tracking || (Boolean(anchor) && sheetState === 'expanded')}
+          >
+            <summary className="flex items-center justify-between cursor-pointer list-none min-h-[34px]">
+              <span className="flex items-center gap-1.5 font-label text-xs font-semibold text-light-on-surface">
+                <Footprints size={15} className="text-light-secondary" aria-hidden="true" />
+                Live Walking Dot · {stride.toFixed(2)} m stride
+              </span>
+              <ChevronDown size={16} className="text-light-on-surface-variant" aria-hidden="true" />
+            </summary>
+
+            <div className="pt-2.5 pb-1 flex flex-col gap-2.5 border-t border-light-outline-variant mt-2">
+              {!tracking ? (
+                !measured ? (
+                  <p className="text-xs text-light-on-surface-variant">
+                    This floor needs a measured scale before live walking distance can be shown.
+                  </p>
+                ) : !walkingDirections.length ? (
+                  <p className="text-xs text-light-on-surface-variant">
+                    This point has no connected corridor path. Choose a point on a mapped path or scan another QR anchor.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs text-light-on-surface-variant">
+                      Stand at the marker, point your phone along your corridor, and tap a direction to begin.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {walkingDirections.map((d) => (
+                        <button
+                          type="button"
+                          key={d.id}
+                          onClick={() => startWalking(d.angle)}
+                          className="min-h-[36px] px-3 rounded-lg bg-light-primary text-white text-xs font-semibold hover:bg-light-primary-container cursor-pointer"
+                        >
+                          Start · {d.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )
+              ) : (
+                <>
+                  <WalkReadings reading={live} />
+                  {live?.samples >= 60 && live.stepsSinceAlignment === 0 && (
+                    <p className="text-xs text-light-on-surface-variant">
+                      Sensors connected. Walk a few normal steps with your phone in hand.
+                    </p>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={chooseDirectionAgain}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface cursor-pointer"
+                    >
+                      {live?.status === 'paused' ? 'Resume here' : 'Reset heading'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScanner(true)}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-xs font-semibold text-light-primary cursor-pointer"
+                    >
+                      Scan to re-anchor
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Quick Stride Adjuster */}
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-light-on-surface-variant">Stride length</span>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease stride"
+                    onClick={() => adjustStride(-0.05)}
+                    className="w-8 h-8 rounded-lg bg-white border border-light-outline-variant font-mono text-xs flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <span className="font-mono text-xs font-semibold tabular-nums min-w-[52px] text-center">
+                    {stride.toFixed(2)} m
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase stride"
+                    onClick={() => adjustStride(0.05)}
+                    className="w-8 h-8 rounded-lg bg-white border border-light-outline-variant font-mono text-xs flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {!tracking && measured && walkingDirections.length > 0 && (
+                <details className="rounded-lg bg-white border border-light-outline-variant p-2.5">
+                  <summary className="text-xs font-semibold text-light-on-surface cursor-pointer">
+                    Custom direction &amp; step calibration
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-2">
+                    <WalkCalibration
+                      angle={alignment}
+                      onAngle={setAlignment}
+                      stride={stride}
+                      onStride={setStride}
+                      directions={walkingDirections}
+                    />
+                    <button
+                      type="button"
+                      disabled={alignment == null}
+                      onClick={() => startWalking(alignment)}
+                      className="min-h-[38px] rounded-lg bg-light-primary text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                    >
+                      Start walking
+                    </button>
+                  </div>
+                </details>
+              )}
+
+              <div className="flex items-center justify-between pt-1">
+                <a href="?check=motion" className="text-xs font-semibold text-light-primary hover:underline">
+                  Movement check diagnostic
+                </a>
+                <details className="text-xs">
+                  <summary className="cursor-pointer font-semibold text-light-on-surface-variant">Simulate</summary>
+                  <div className="flex gap-1 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => tracker.current?.simulateTurn(-45)}
+                      className="px-2 py-1 rounded bg-white border border-light-outline-variant text-[11px]"
+                    >
+                      Left
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => tracker.current?.simulateStep()}
+                      className="px-2 py-1 rounded bg-white border border-light-outline-variant text-[11px]"
+                    >
+                      Step
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => tracker.current?.simulateTurn(45)}
+                      className="px-2 py-1 rounded bg-white border border-light-outline-variant text-[11px]"
+                    >
+                      Right
+                    </button>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </details>
+        )}
+
+        {/* Building / Floor Quick Picker (shown when no active route/selection or on desktop) */}
+        {(!selected && !from && !to) && (
+          <section className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-sm font-semibold text-light-on-surface">
+                {building ? `${building.name} · Floors` : 'Buildings on site'}
+              </h2>
+              {building && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (compound || compounds[0]) setLayer(outdoorLayer((compound || compounds[0]).id));
+                  }}
+                  className="text-xs font-semibold text-light-primary hover:underline cursor-pointer"
+                >
+                  All buildings
+                </button>
+              )}
+            </div>
+
+            {building ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                {floors
+                  .filter((f) => f.building_id === building.id)
+                  .map((f) => {
+                    const active = f.id === floor?.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setLayer(f.id)}
+                        className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-light-primary text-white border-light-primary'
+                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant hover:bg-light-surface-container'
+                        }`}
+                      >
+                        <span className="truncate">{f.name}</span>
+                        <span className="font-mono text-[11px] opacity-80 ml-1">{floorBadge(f)}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            ) : listedBuildings.length ? (
+              <div className="flex flex-col gap-1.5">
+                {listedBuildings.map((b) => {
+                  const count = floors.filter((f) => f.building_id === b.id).length;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => openBuilding(b.id)}
+                      className="flex items-center justify-between p-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary text-left transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-9 h-9 rounded-lg bg-light-on-primary-container text-light-primary flex items-center justify-center shrink-0">
+                          <Building2 size={18} />
+                        </span>
+                        <span className="min-w-0">
+                          <strong className="block text-sm font-semibold text-light-on-surface truncate">
+                            {b.name}
+                          </strong>
+                          <small className="block text-xs text-light-on-surface-variant">
+                            {count} {count === 1 ? 'floor' : 'floors'}
+                          </small>
+                        </span>
+                      </span>
+                      <ChevronRight size={16} className="text-light-on-surface-variant shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-light-on-surface-variant">
+                No buildings have been added to this organization yet.
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  function renderMapCanvas() {
+    if (floorMap) {
+      return (
+        <VisitorMap
+          key={floor.id}
+          rooms={floorMap.rooms}
+          walls={floorMap.walls}
+          doors={floorMap.doors}
+          nodes={floorNodes}
+          edges={floorMap.edges}
+          blueprintUrl={floor.blueprint_url}
+          path={segment?.nodeIds || EMPTY}
+          alternatePath={altSegment?.nodeIds || EMPTY}
+          liveLocation={live?.floor_id === layer ? live : null}
+          walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
+          pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : DEFAULT_FLOOR_PPM}
+          currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
+          target={selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null}
+          onPickRoom={(r) => choose(venue.places.find((p) => p.id === r.id))}
+          onPickPoint={(p) => pin([p.x, p.y])}
+        />
+      );
+    }
+    if (compound) {
+      return (
+        <CompoundMap
+          key={compound.id}
+          compound={compound}
+          features={features.filter((f) => f.compound_id === compound.id)}
+          bundle={data}
+          selected={selected?.id}
+          route={segment?.nodes}
+          origin={live?.floor_id === layer ? live : from?.layer === layer ? endpoint(from) : null}
+          destination={selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null}
+          onSelect={(f, point) =>
+            isWalkway(f.kind) ? pin(point) : choose(venue.places.find((p) => p.id === f.id))
+          }
+          onBackground={pin}
+        />
+      );
+    }
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-light-on-surface-variant p-6 text-center">
+        <MapIcon size={34} className="text-light-primary" />
+        <p className="text-sm">
+          {listedBuildings.length ? 'Select a building to open its floor plan.' : 'The map is being prepared.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <main className="atlas atlas-visitor">
+    <div className="h-[100dvh] w-full bg-light-surface-container-low text-light-on-surface font-body flex flex-col overflow-hidden">
       {scanner && <QRScanner onScanSuccess={scan} onClose={() => setScanner(false)} />}
-      <header className="atlas-head">
-        <div>
-          <p>
-            {data.org.name} / Visitor map{!online ? ' · Offline' : cached ? ' · Cached map' : ''}
-          </p>
-          <Link className="nav-link" to={'/' + encodeURIComponent(slug) + '/admin/login'}>Org Admin Login</Link>
-          <h1>{building?.name || compound?.name || data.org.name}</h1>
+
+      {/* DESKTOP TOP BAR (hidden on mobile; mobile uses Stitch floating search pill) */}
+      <header className="hidden lg:flex items-center justify-between gap-4 bg-light-surface border-b border-light-outline-variant px-5 py-2.5 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link to="/" className="flex items-center gap-2 shrink-0" aria-label="IndoorNav Directory">
+            <BrandLogo className="w-7 h-8 text-light-primary" />
+            <span className="font-headline text-[19px] font-semibold tracking-tight">IndoorNav</span>
+          </Link>
+          <span className="text-light-outline-variant">/</span>
+          <div className="min-w-0">
+            <h1 className="font-headline text-base font-bold text-light-on-surface truncate">
+              {building?.name || compound?.name || data.org.name}
+            </h1>
+            <p className="text-xs text-light-on-surface-variant truncate">
+              {data.org.name} · {building ? floor?.name : 'Site overview'}
+            </p>
+          </div>
         </div>
-        <button className="atlas-primary" onClick={() => setScanner(true)}>
-          <QrCode size={17} /> Scan location QR
-        </button>
+
+        <div className="flex items-center gap-2.5">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-light-outline-variant text-xs font-semibold">
+            <span className={`w-2 h-2 rounded-full ${statusDotClass}`} />
+            <span>{statusLabel}</span>
+          </div>
+          <Link
+            to={`/${encodeURIComponent(slug)}/admin/login`}
+            className="text-xs font-semibold text-light-on-surface-variant hover:text-light-primary px-2.5 py-1.5 rounded-lg"
+          >
+            Org Admin Login
+          </Link>
+          <button
+            type="button"
+            onClick={() => setScanner(true)}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-light-primary text-white hover:bg-light-primary-container font-label text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <QrCode size={16} /> Scan location QR
+          </button>
+        </div>
       </header>
-      <div className="atlas-bar">
-        <div className="atlas-search">
-          <label>
-            <Search size={18} aria-hidden="true" /><span className="sr-only">Find a place</span>
+
+      {/* DESKTOP FILTER & LEVEL BAR */}
+      <div className="hidden lg:flex items-center justify-between gap-3 bg-light-surface/80 border-b border-light-outline-variant px-5 py-2 shrink-0 relative z-30">
+        <div className="flex items-center gap-2 flex-1 max-w-xl relative">
+          <div className="flex items-center gap-2 w-full min-h-[40px] px-3 rounded-full bg-white border border-light-outline-variant focus-within:border-light-primary">
+            <Search size={16} className="text-light-on-surface-variant shrink-0" />
             <input
               type="search"
-              placeholder="Room, building, parking, or other place"
+              placeholder="Search rooms, buildings, gates…"
               value={query}
-              onChange={(e) => { setQuery(e.target.value); if (!e.target.value.trim()) setSearchGroup('All'); }}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (!e.target.value.trim()) setSearchOpen(false);
+              }}
+              className="w-full bg-transparent text-xs text-light-on-surface placeholder:text-light-outline focus:outline-none"
             />
-          </label>
-          {query.trim() && (
-            <div className="atlas-results">
-              <div className="search-groups" aria-label="Destination types">
-                {['All','Rooms','Buildings','Facilities'].map(group => <button type="button" key={group}
-                  aria-pressed={searchGroup === group} onClick={() => setSearchGroup(group)}>{group}</button>)}
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery('');
+                  setSearchOpen(false);
+                }}
+                className="text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {['All', 'Rooms', 'Buildings', 'Other'].map((group) => (
+              <button
+                key={group}
+                type="button"
+                onClick={() => {
+                  setSearchGroup(group);
+                  if (group !== 'All') setSearchOpen(true);
+                }}
+                className={`px-3 min-h-[32px] rounded-full font-label text-xs font-semibold transition-colors cursor-pointer ${
+                  searchGroup === group
+                    ? 'bg-light-primary text-white'
+                    : 'bg-white text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low'
+                }`}
+              >
+                {group}
+              </button>
+            ))}
+          </div>
+
+          {showResultsDropdown && (
+            <div className="absolute left-0 top-11 w-full max-w-md rounded-2xl bg-white border border-light-outline-variant shadow-xl p-2 z-50 max-h-80 overflow-y-auto">
+              <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold text-light-on-surface-variant">
+                <span>{results.length} matching places</span>
+                <button type="button" onClick={() => setSearchOpen(false)} className="text-light-primary hover:underline cursor-pointer">
+                  Close
+                </button>
               </div>
               {results.length ? (
                 results.map((p) => (
-                  <button className="place-result" key={p.id} onClick={() => { choose(p); setSearchGroup('All'); }}>
-                    <span className="symbol">{p.room ? <DoorOpen size={17} /> : p.category === 'Building' ? <Building2 size={17} /> : <MapPin size={17} />}</span>
-                    <span><strong>{p.name}</strong><small>{p.detail} · {p.category}</small></span>
-                    <ChevronRight size={15} />
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      choose(p);
+                      setSearchGroup('All');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-light-surface-container-low text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-lg bg-light-surface-container text-light-primary flex items-center justify-center shrink-0">
+                        {p.room ? <DoorOpen size={15} /> : p.category === 'Building' ? <Building2 size={15} /> : <MapPin size={15} />}
+                      </span>
+                      <span className="min-w-0">
+                        <strong className="block text-xs font-semibold text-light-on-surface truncate">{p.name}</strong>
+                        <small className="block text-[11px] text-light-on-surface-variant truncate">
+                          {p.detail} · {p.category}
+                        </small>
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="text-light-on-surface-variant shrink-0" />
                   </button>
                 ))
               ) : (
-                <p>No matching place.</p>
+                <p className="p-3 text-xs text-light-on-surface-variant">No matching place.</p>
               )}
             </div>
           )}
         </div>
-        {compounds.length > 0 && (
-          <label>
-            Site{' '}
+
+        {/* Site / Building / Floor Selects */}
+        <div className="flex items-center gap-2 shrink-0">
+          {compounds.length > 0 && (
             <select
+              aria-label="Site"
               value={compound?.id || ''}
               onChange={(e) => {
                 setLayer(outdoorLayer(e.target.value));
                 setSelected(null);
               }}
+              className="min-h-[36px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs font-medium text-light-on-surface"
             >
               <option value="" disabled>
-                Choose grounds
+                Site
               </option>
               {compounds.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -391,16 +1147,15 @@ function VenueView({ slug }) {
                 </option>
               ))}
             </select>
-          </label>
-        )}
-        <label>
-          Building{' '}
+          )}
           <select
+            aria-label="Building"
             value={building?.id || ''}
             onChange={(e) => {
               openBuilding(e.target.value);
               setSelected(null);
             }}
+            className="min-h-[36px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs font-medium text-light-on-surface"
           >
             <option value="" disabled>
               Select building
@@ -411,16 +1166,15 @@ function VenueView({ slug }) {
               </option>
             ))}
           </select>
-        </label>
-        {building && (
-          <label>
-            Floor{' '}
+          {building && (
             <select
-              value={floor.id}
+              aria-label="Floor"
+              value={floor?.id || ''}
               onChange={(e) => {
                 setLayer(e.target.value);
                 setSelected(null);
               }}
+              className="min-h-[36px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs font-medium text-light-on-surface"
             >
               {floors
                 .filter((f) => f.building_id === building.id)
@@ -430,255 +1184,290 @@ function VenueView({ slug }) {
                   </option>
                 ))}
             </select>
-          </label>
-        )}
-        {floor && compounds.length > 0 && (
-          <button
-            onClick={() => {
-              setLayer(outdoorLayer((compound || compounds[0]).id));
-              setSelected(null);
-            }}
-          >
-            <Map size={16} /> Grounds
-          </button>
-        )}
-      </div>
-      <div className="venue-layout">
-        <div className="venue-map">
-          {anchor?.floor_id === layer && !tracking && measured && walkingDirections.length > 0 &&
-            <button className="walking-map-start" onClick={() => {
-              if (walkingDirections.length === 1) {
-                startWalking(walkingDirections[0].angle);
-                return;
-              }
-              const first = document.querySelector('.visitor-tracking > .walk-directions button');
-              first?.focus({preventScroll:true});
-              first?.scrollIntoView({block:'center',behavior:'smooth'});
-            }}>{walkingDirections.length === 1 ? 'Walk · ' + walkingDirections[0].label : 'Choose walking direction'}</button>}
-          {floorMap ? (
-            <VisitorMap
-              key={floor.id}
-              rooms={floorMap.rooms}
-              walls={floorMap.walls}
-              doors={floorMap.doors}
-              nodes={floorNodes}
-              edges={floorMap.edges}
-              blueprintUrl={floor.blueprint_url}
-              path={segment?.nodeIds || EMPTY}
-              alternatePath={altSegment?.nodeIds || EMPTY}
-              liveLocation={live?.floor_id === layer ? live : null}
-              walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
-              pixelsPerMetre={floor.real_width_m > 0 ? floor.map_width / floor.real_width_m : DEFAULT_FLOOR_PPM}
-              currentLocationNodeId={from?.layer === layer ? from.nodeId : null}
-              target={
-                selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
-              }
-              onPickRoom={(r) => choose(venue.places.find((p) => p.id === r.id))}
-              onPickPoint={(p) => pin([p.x, p.y])}
-            />
-          ) : compound ? (
-            <CompoundMap
-              key={compound.id}
-              compound={compound}
-              features={features.filter((f) => f.compound_id === compound.id)}
-              bundle={data}
-              selected={selected?.id}
-              route={segment?.nodes}
-              origin={live?.floor_id === layer ? live : from?.layer === layer ? endpoint(from) : null}
-              destination={
-                selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null
-              }
-              onSelect={(f, point) =>
-                isWalkway(f.kind) ? pin(point) : choose(venue.places.find((p) => p.id === f.id))
-              }
-              onBackground={pin}
-            />
-          ) : (
-            <div className="map-awaiting"><Map size={34} /><p>{listedBuildings.length ? 'Select a building to open its floor plan.' : 'The map is being prepared.'}</p></div>
+          )}
+          {floor && compounds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setLayer(outdoorLayer((compound || compounds[0]).id));
+                setSelected(null);
+              }}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs font-semibold text-light-primary hover:bg-light-surface-container-low cursor-pointer"
+            >
+              <MapIcon size={14} /> Grounds
+            </button>
           )}
         </div>
-        <div className="venue-sheet">
-          {notice && <p role="status">{notice}</p>}
-          {anchor && (
-            <section className="visitor-tracking">
-              <h2>{tracking ? 'Walking position' : 'Start live walking'} · {layerName(anchor.floor_id)}</h2>
-              {!tracking ? (
-                !measured ?
-                  <p>The floor needs a measured scale before it can show walking distance.</p> :
-                !walkingDirections.length ?
-                  <p>This point has no connected walking path. Choose a point on a mapped corridor or scan another QR.</p> :
-                <>
-                  <p>Stand at the blue marker. Point the top of your phone along the corridor, then tap the direction you face to start.</p>
-                  <div className="walk-directions">{walkingDirections.map(d =>
-                    <button type="button" key={d.id} onClick={() => startWalking(d.angle)}>Start walking · {d.label}</button>
-                  )}</div>
-                  <details><summary>Step length and other directions</summary>
-                    <WalkCalibration angle={alignment} onAngle={setAlignment} stride={stride} onStride={setStride} directions={walkingDirections} />
-                    <button className="atlas-primary" disabled={alignment == null} onClick={() => startWalking(alignment)}>Start walking</button>
-                  </details>
-                </>
-              ) : <>
-                <WalkReadings reading={live} />
-                {live?.samples >= 60 && live.stepsSinceAlignment === 0 && <p>Motion data is reaching the map. Walk a few normal steps with the phone in your hand.</p>}
-                {(live?.status === 'missing' || (live?.samples >= 60 && live.stepsSinceAlignment === 0)) &&
-                  <a href="?check=motion">Test phone motion for 10 seconds</a>}
-                <div className="atlas-row">
-                  <button onClick={chooseDirectionAgain}>{live?.status === 'paused' ? 'Resume at this spot' : 'Set walking direction'}</button>
-                  <button onClick={() => setScanner(true)}>Scan to re-anchor</button>
-                </div>
-              </>}
-              <details>
-                <summary>Simulate movement</summary>
-                <div className="atlas-row">
-                  <button onClick={() => tracker.current?.simulateTurn(-45)}>Turn left</button>
-                  <button onClick={() => tracker.current?.simulateStep()}>Step forward</button>
-                  <button onClick={() => tracker.current?.simulateTurn(45)}>Turn right</button>
-                </div>
-              </details>
-            </section>
-          )}
-          {selected && (
-            <section className="atlas-route">
-              <h2><MapPin size={20} />{selected.name}</h2>
-              <p>
-                {selected.detail || layerName(selected.layer)} · {selected.category || 'Path location'}
-              </p>
-              {selected.nodeId ? (
-                <div className="atlas-row">
-                  <button onClick={() => setEndpoint(true)}>Start here</button>
-                  <button className="atlas-primary" onClick={() => setEndpoint(false)}>
-                    Directions here
-                  </button>
-                  <button onClick={() => setSelected(null)}>Close</button>
-                </div>
-              ) : (
-                <p>
-                  Walking access has not been mapped for this place.{' '}
-                  <button onClick={() => setSelected(null)}>Close</button>
-                </p>
-              )}
-            </section>
-          )}
-          {(from || to) && (
-            <section className="atlas-route">
-              {(arrival || (anchor && !to)) && <div className="location-confirmed"><span><Check size={20} /></span>{arrival ? 'You have arrived' : 'Location found'}</div>}
-              <div className="atlas-row">
-                <Route size={18} />
-                <strong>
-                  {from?.name || 'Choose a start'} → {to?.name || 'Choose a destination'}
-                </strong>
-                <button
-                  onClick={() => {
-                    setFrom(null);
-                    setTo(null);
-                    setSelected(null);
-                    setAnchor(null);
-                    setLive(null);
-                  }}
-                >
-                  {arrival ? 'Done' : 'Clear route'}
-                </button>
-              </div>
-              {routeMetres !== null && <p className="route-distance"><Route size={16} /><strong>{routeMetres} m</strong> of mapped paths</p>}
-              <div className="atlas-row">
-                <label className="atlas-check">
-                  <input
-                    type="checkbox"
-                    checked={avoidStairs}
-                    onChange={(e) => {
-                      setAvoidStairs(e.target.checked);
-                      if (e.target.checked) setRouteMode('auto');
-                    }}
-                  />{' '}
-                  Avoid stairs
-                </label>
-                <label className="atlas-check">
-                  <input
-                    type="checkbox"
-                    checked={avoidLift}
-                    onChange={(e) => {
-                      setAvoidLift(e.target.checked);
-                      if (e.target.checked) setRouteMode('auto');
-                    }}
-                  />{' '}
-                  Avoid lift
-                </label>
-              </div>
-              {hasBothVerticalOptions && (
-                <div className="atlas-row">
-                  <button
-                    type="button"
-                    aria-pressed={routeMode === 'stairs' || (routeMode === 'auto' && route === stairsRoute)}
-                    onClick={() => setRouteMode(routeMode === 'stairs' ? 'auto' : 'stairs')}
-                  >
-                    Via Stairs{totalRouteMetres(stairsRoute) !== null ? ` · ${totalRouteMetres(stairsRoute)} m` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={routeMode === 'lift' || (routeMode === 'auto' && route === liftRoute)}
-                    onClick={() => setRouteMode(routeMode === 'lift' ? 'auto' : 'lift')}
-                  >
-                    Via Lift{totalRouteMetres(liftRoute) !== null ? ` · ${totalRouteMetres(liftRoute)} m` : ''}
-                  </button>
-                </div>
-              )}
-              <p role="status">
-                {arrival
-                  ? 'You have reached your destination.'
-                  : from && to
-                    ? route
-                      ? 'Follow the highlighted path.'
-                      : 'No connected walking route is mapped between these places.'
-                    : 'Search or tap a place on the map, or scan a QR code for your starting point.'}
-              </p>
-              {route && (
-                <>
-                  <div className="atlas-row">
-                    {route.floorSegments.map((s, i) => (
-                      <button
-                        key={i}
-                        aria-pressed={segment === s}
-                        onClick={() => {
-                          setSectionIndex(i);
-                          setLayer(s.floorId);
-                        }}
-                      >
-                        {i + 1}. {s.floorName}
-                        {s.metres > 0 ? ' · ' + s.metres + ' m' : ''}
-                      </button>
-                    ))}
-                  </div>
-                  {route.connectorsUsed.map((c, i) => (
-                    <small key={i} style={{ display: 'block' }}>
-                      {c.type === 'entrance'
-                        ? 'Pass through the building entrance'
-                        : 'Take the ' + c.type}{' '}
-                      · {c.fromFloorName} → {c.toFloorName}
-                    </small>
-                  ))}
-                </>
-              )}
-            </section>
-          )}
-          {!selected && !from && !to && (
-            <section className="building-picker">
-              <h2>{building ? 'Select a floor' : 'Choose a building'}</h2>
-              {building ? floors.filter(f => f.building_id === building.id).map(f => (
-                <button key={f.id} className="venue-building" aria-pressed={f.id === floor.id} onClick={() => setLayer(f.id)}>
-                  <span className="symbol"><Layers size={18} /></span><strong>{f.name}</strong><small>L{f.level}</small>
-                </button>
-              )) : listedBuildings.length ? listedBuildings.map(b => {
-                const count = floors.filter(f => f.building_id === b.id).length;
-                return <button key={b.id} className="venue-building" onClick={() => openBuilding(b.id)}>
-                  <BuildingThumbnail type={data.org.type} /><span><strong>{b.name}</strong><small>{count} {count === 1 ? 'floor' : 'floors'}</small></span>
-                  <ChevronRight size={16} />
-                </button>;
-              }) : <p>No buildings have been added here yet.</p>}
-            </section>
+      </div>
+
+      {/* MAIN WORKSPACE: Full-Bleed Map on Mobile, Split Map+Drawer on Desktop */}
+      <div className="relative flex-1 min-h-0 lg:grid lg:grid-cols-[1fr_390px] lg:gap-4 lg:p-4">
+        {/* Interactive Map Viewport */}
+        <div className="visitor-map-stage relative w-full h-full lg:rounded-2xl lg:border lg:border-light-outline-variant overflow-hidden bg-light-surface-container-low">
+          {anchor?.floor_id === layer && !tracking && measured && walkingDirections.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (walkingDirections.length === 1) {
+                  startWalking(walkingDirections[0].angle);
+                  return;
+                }
+                setSheetState('expanded');
+              }}
+              className="hidden lg:inline-flex items-center gap-1.5 absolute top-3 left-3 z-20 px-3.5 py-2 rounded-full bg-light-primary text-white text-xs font-semibold shadow-md cursor-pointer"
+            >
+              <Footprints size={14} />
+              {walkingDirections.length === 1 ? `Walk · ${walkingDirections[0].label}` : 'Choose walking direction'}
+            </button>
           )}
 
+          {renderMapCanvas()}
+
+          {/* MOBILE FLOATING HEADER (Search Pill, Filter Chips, Site/Building Toggle) */}
+          <header className="lg:hidden absolute top-0 left-0 right-0 z-20 px-4 pt-3 flex flex-col gap-2 pointer-events-none">
+            <div className="relative pointer-events-auto">
+              <form
+                role="search"
+                onSubmit={(e) => e.preventDefault()}
+                className="flex items-center gap-1.5 w-full min-h-[48px] px-2 rounded-full bg-white border border-light-outline-variant shadow-md"
+              >
+                <Link
+                  to="/"
+                  aria-label="Back to directory"
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface hover:bg-light-surface-container-low shrink-0"
+                >
+                  <ArrowLeft size={19} />
+                </Link>
+                <input
+                  type="search"
+                  aria-label="Search rooms, buildings, gates"
+                  placeholder={`Search in ${data.org.name}…`}
+                  value={query}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    if (!e.target.value.trim()) setSearchOpen(false);
+                  }}
+                  className="w-full bg-transparent border-0 focus:outline-none focus:ring-0 p-0 text-sm text-light-on-surface placeholder:text-light-outline"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setQuery('');
+                      setSearchOpen(false);
+                    }}
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant shrink-0 cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setScanner(true)}
+                  aria-label="Scan QR anchor"
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-primary hover:bg-light-surface-container-low shrink-0 cursor-pointer"
+                >
+                  <QrCode size={19} />
+                </button>
+              </form>
+
+              {showResultsDropdown && (
+                <div className="mt-1.5 rounded-2xl bg-white border border-light-outline-variant shadow-xl p-2 max-h-64 overflow-y-auto">
+                  <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold text-light-on-surface-variant">
+                    <span>{results.length} matching places</span>
+                    <button type="button" onClick={() => setSearchOpen(false)} className="text-light-primary cursor-pointer">
+                      Done
+                    </button>
+                  </div>
+                  {results.length ? (
+                    results.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          choose(p);
+                          setSearchGroup('All');
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-light-surface-container-low text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-light-surface-container text-light-primary flex items-center justify-center shrink-0">
+                            {p.room ? <DoorOpen size={14} /> : p.category === 'Building' ? <Building2 size={14} /> : <MapPin size={14} />}
+                          </span>
+                          <span className="min-w-0">
+                            <strong className="block text-xs font-semibold text-light-on-surface truncate">{p.name}</strong>
+                            <small className="block text-[11px] text-light-on-surface-variant truncate">
+                              {p.detail} · {p.category}
+                            </small>
+                          </span>
+                        </span>
+                        <ChevronRight size={14} className="text-light-on-surface-variant shrink-0" />
+                      </button>
+                    ))
+                  ) : (
+                    <p className="p-3 text-xs text-light-on-surface-variant">No matching place.</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Category Chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto">
+              {[
+                { id: 'All', icon: null },
+                { id: 'Rooms', icon: DoorOpen },
+                { id: 'Buildings', icon: Building2 },
+                { id: 'Other', icon: MapPin },
+              ].map(({ id, icon: Icon }) => {
+                const active = searchGroup === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setSearchGroup(id);
+                      if (id !== 'All') setSearchOpen(true);
+                    }}
+                    className={`shrink-0 inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full shadow-sm font-label text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-light-primary text-light-on-primary'
+                        : 'bg-white text-light-on-surface border border-light-outline-variant'
+                    }`}
+                  >
+                    {Icon && <Icon size={13} className={active ? 'text-white' : 'text-light-primary'} />}
+                    <span>{id}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Site / Building Toggle & Offline Ready Badge */}
+            <div className="flex items-center justify-between gap-2 pointer-events-auto">
+              <div className="inline-flex p-0.5 rounded-full bg-white border border-light-outline-variant shadow-sm" role="group" aria-label="Map view mode">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (compounds.length > 0) {
+                      setLayer(outdoorLayer((compound || compounds[0]).id));
+                      setSelected(null);
+                    }
+                  }}
+                  className={`px-3.5 min-h-[30px] rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer ${
+                    !floor
+                      ? 'bg-light-primary text-white'
+                      : 'text-light-on-surface-variant'
+                  }`}
+                >
+                  Site
+                </button>
+                <button
+                  type="button"
+                  disabled={!listedBuildings.length}
+                  onClick={() => {
+                    const targetBldg = building || listedBuildings[0];
+                    if (targetBldg) openBuilding(targetBldg.id);
+                    setSelected(null);
+                  }}
+                  className={`px-3.5 min-h-[30px] rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-45 ${
+                    floor
+                      ? 'bg-light-primary text-white'
+                      : 'text-light-on-surface-variant'
+                  }`}
+                >
+                  Building
+                </button>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-light-outline-variant shadow-sm">
+                <span className={`w-2 h-2 rounded-full ${statusDotClass}`} aria-hidden="true" />
+                <span className="font-label text-[11px] font-semibold text-light-on-surface">{statusLabel}</span>
+              </div>
+            </div>
+          </header>
+
+          {/* RIGHT-EDGE VERTICAL FLOOR SWITCHER + QR FAB */}
+          <aside className="absolute right-3 top-40 lg:top-4 z-20 flex flex-col items-center gap-2 pointer-events-auto">
+            {buildingFloors.length > 0 && (
+              <div
+                className="flex flex-col p-1 rounded-full bg-white border border-light-outline-variant shadow-md gap-1"
+                aria-label="Floor switcher"
+              >
+                {buildingFloors.map((f) => {
+                  const active = f.id === floor?.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      title={f.name}
+                      onClick={() => {
+                        setLayer(f.id);
+                        setSelected(null);
+                      }}
+                      className={`w-9 h-9 rounded-full font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-light-primary text-white'
+                          : 'text-light-on-surface hover:bg-light-surface-container-low'
+                      }`}
+                    >
+                      {floorBadge(f)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setScanner(true)}
+              aria-label="Scan QR Anchor"
+              className="lg:hidden w-11 h-11 rounded-full bg-light-primary text-white shadow-md flex items-center justify-center hover:bg-light-primary-container transition-colors cursor-pointer"
+            >
+              <QrCode size={19} />
+            </button>
+          </aside>
         </div>
+
+        {/* DESKTOP RIGHT PANEL */}
+        <aside className="hidden lg:flex flex-col rounded-2xl bg-white border border-light-outline-variant p-4 overflow-y-auto shadow-sm">
+          {renderPanelBody()}
+        </aside>
       </div>
-    </main>
+
+      {/* MOBILE NON-MODAL 3-STATE COLLAPSIBLE BOTTOM ROUTE SHEET */}
+      <section
+        className={`lg:hidden relative z-30 bg-white rounded-t-3xl border-t border-light-outline-variant shadow-[0_-8px_28px_rgba(26,28,27,0.12)] px-4 pt-1.5 pb-4 flex flex-col gap-2 transition-all ${
+          sheetState === 'peek'
+            ? 'max-h-[76px] overflow-hidden'
+            : sheetState === 'expanded'
+              ? 'max-h-[68dvh] overflow-y-auto'
+              : 'max-h-[44dvh] overflow-y-auto'
+        }`}
+      >
+        <button
+          type="button"
+          aria-label="Toggle route sheet height"
+          onClick={() =>
+            setSheetState((s) => (s === 'peek' ? 'default' : s === 'default' ? 'expanded' : 'peek'))
+          }
+          className="w-full flex flex-col items-center gap-1 py-1 shrink-0 cursor-pointer"
+        >
+          <span className="w-10 h-1 rounded-full bg-light-outline-variant" />
+          {sheetState === 'peek' && (
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface">
+              <ChevronUp size={14} className="text-light-primary" />
+              {from || to
+                ? `${from?.name || 'Start'} → ${to?.name || 'Destination'}${routeMetres ? ` · ${routeMetres} m` : ''}`
+                : building
+                  ? `${building.name} · ${floor?.name}`
+                  : `${data.org.name} · Tap to explore places`}
+            </span>
+          )}
+        </button>
+
+        {sheetState !== 'peek' && renderPanelBody()}
+      </section>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Eye, EyeOff, Lock, Unlock, X, BrickWall, Square, DoorOpen, Compass } from 'lucide-react';
 
 export default function ElementsListPanel({
@@ -14,6 +15,14 @@ export default function ElementsListPanel({
   onToggleHide,
   onClose,
 }) {
+  const [activeTab, setActiveTab] = useState(() => {
+    if (rooms.length) return 'room';
+    if (walls.length) return 'wall';
+    if (doors.length) return 'door';
+    if (nodes.length) return 'node';
+    return 'room';
+  });
+
   const sections = [
     {
       key: 'room',
@@ -64,186 +73,116 @@ export default function ElementsListPanel({
     },
   ];
 
+  const currentSection = sections.find((s) => s.key === activeTab) || sections[0];
   const total = rooms.length + walls.length + doors.length + nodes.length;
 
   return (
     <aside
       aria-label="Floor elements"
-      style={{
-        position: 'fixed',
-        top: '116px',
-        left: '12px',
-        bottom: '76px',
-        width: 'min(270px, calc(100vw - 24px))',
-        zIndex: 45,
-        background: 'rgba(255, 255, 255, 0.96)',
-        backdropFilter: 'blur(10px)',
-        border: '1px solid #cbd5e1',
-        borderRadius: '14px',
-        boxShadow: '0 10px 28px rgba(15, 23, 42, 0.14)',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}
+      className="fixed left-3 right-3 sm:right-auto sm:w-[360px] bottom-[72px] top-auto max-h-[55dvh] sm:top-28 sm:bottom-[80px] sm:max-h-none z-40 bg-white border border-light-outline-variant rounded-2xl shadow-xl flex flex-col overflow-hidden"
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 12px',
-          borderBottom: '1px solid #e2e8f0',
-          fontWeight: 600,
-          fontSize: '0.88rem',
-          color: '#0f172a',
-        }}
-      >
-        <span>Elements ({total})</span>
+      {/* Tab Bar Header */}
+      <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 border-b border-light-outline-variant bg-light-surface">
+        <div className="flex items-center gap-1 flex-wrap">
+          {sections.map((sec) => {
+            const active = sec.key === activeTab;
+            return (
+              <button
+                key={sec.key}
+                type="button"
+                onClick={() => setActiveTab(sec.key)}
+                className={`shrink-0 px-2 py-1 rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-light-primary text-white'
+                    : 'bg-light-surface-container text-light-on-surface-variant hover:text-light-on-surface'
+                }`}
+              >
+                {sec.title} ({sec.items.length})
+              </button>
+            );
+          })}
+        </div>
+
         <button
           type="button"
           onClick={onClose}
           aria-label="Close elements list"
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: '4px',
-            color: '#64748b',
-            display: 'inline-flex',
-          }}
+          className="w-8 h-8 rounded-full flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container shrink-0 cursor-pointer"
         >
           <X size={16} />
         </button>
       </div>
 
-      <div style={{ overflowY: 'auto', padding: '8px', flex: 1, display: 'grid', gap: '10px', alignContent: 'start' }}>
-        {total === 0 && (
-          <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '8px 4px' }}>
-            No elements on this floor yet.
+      {/* Items List */}
+      <div className="overflow-y-auto p-2.5 flex-1 flex flex-col gap-1.5">
+        {total === 0 ? (
+          <p className="text-xs text-light-on-surface-variant px-2 py-4 text-center">
+            No elements drawn on this floor yet.
           </p>
-        )}
-        {sections.map((sec) => {
-          if (sec.items.length === 0) return null;
-          const Icon = sec.icon;
-          return (
-            <div key={sec.key}>
+        ) : currentSection.items.length === 0 ? (
+          <p className="text-xs text-light-on-surface-variant px-2 py-4 text-center">
+            No {currentSection.title.toLowerCase()} on this floor yet.
+          </p>
+        ) : (
+          currentSection.items.map((item) => {
+            const isSelected = selection?.id === item.id || selection?.ids?.has(item.id);
+            const isLocked = lockedIds.has(item.id);
+            const isHidden = hiddenIds.has(item.id);
+            return (
               <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                  color: '#475569',
-                  padding: '2px 4px 4px',
-                }}
+                key={item.id}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-colors ${
+                  isSelected
+                    ? 'border-light-secondary bg-light-secondary-container/40'
+                    : 'border-light-outline-variant bg-light-surface-container-low hover:border-light-outline'
+                } ${isHidden ? 'opacity-50' : ''}`}
               >
-                <Icon size={12} />
-                <span>
-                  {sec.title} ({sec.items.length})
-                </span>
-              </div>
-              <div style={{ display: 'grid', gap: '4px' }}>
-                {sec.items.map((item) => {
-                  const isSelected = selection?.id === item.id || selection?.ids?.has(item.id);
-                  const isLocked = lockedIds.has(item.id);
-                  const isHidden = hiddenIds.has(item.id);
-                  return (
-                    <div
-                      key={item.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '5px 6px',
-                        borderRadius: '8px',
-                        border: `1px solid ${isSelected ? '#2563EB' : '#e2e8f0'}`,
-                        background: isSelected ? 'rgba(37, 99, 235, 0.08)' : '#f8fafc',
-                        opacity: isHidden ? 0.55 : 1,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelect({ type: item.type, id: item.id })}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          textAlign: 'left',
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          padding: 0,
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          justifyContent: 'space-between',
-                          gap: '6px',
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: '0.8rem',
-                            fontWeight: 600,
-                            color: '#0f172a',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {item.label}
-                        </span>
-                        {item.meta && (
-                          <span style={{ fontSize: '0.7rem', color: '#64748b', flexShrink: 0 }}>
-                            {item.meta}
-                          </span>
-                        )}
-                      </button>
+                <button
+                  type="button"
+                  onClick={() => onSelect({ type: item.type, id: item.id })}
+                  className="flex-1 min-w-0 text-left flex items-baseline justify-between gap-2 cursor-pointer"
+                >
+                  <span className="text-xs font-semibold text-light-on-surface truncate">
+                    {item.label}
+                  </span>
+                  {item.meta && (
+                    <span className="font-mono text-[10px] text-light-on-surface-variant shrink-0">
+                      {item.meta}
+                    </span>
+                  )}
+                </button>
 
-                      <button
-                        type="button"
-                        onClick={() => onToggleLock(item.id)}
-                        aria-label={isLocked ? `Unlock ${item.label}` : `Lock ${item.label}`}
-                        title={isLocked ? 'Unlock element' : 'Lock element'}
-                        style={{
-                          background: isLocked ? 'rgba(217, 119, 6, 0.14)' : 'none',
-                          border: 'none',
-                          borderRadius: '6px',
-                          padding: '4px',
-                          cursor: 'pointer',
-                          color: isLocked ? '#b45309' : '#64748b',
-                          display: 'inline-flex',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {isLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                      </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleLock(item.id)}
+                  aria-label={isLocked ? `Unlock ${item.label}` : `Lock ${item.label}`}
+                  title={isLocked ? 'Unlock element' : 'Lock element'}
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isLocked
+                      ? 'bg-light-secondary-container text-light-secondary'
+                      : 'text-light-on-surface-variant hover:bg-white'
+                  }`}
+                >
+                  {isLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                </button>
 
-                      <button
-                        type="button"
-                        onClick={() => onToggleHide(item.id)}
-                        aria-label={isHidden ? `Show ${item.label}` : `Hide ${item.label}`}
-                        title={isHidden ? 'Show element' : 'Hide element'}
-                        style={{
-                          background: isHidden ? 'rgba(100, 116, 139, 0.16)' : 'none',
-                          border: 'none',
-                          borderRadius: '6px',
-                          padding: '4px',
-                          cursor: 'pointer',
-                          color: isHidden ? '#334155' : '#64748b',
-                          display: 'inline-flex',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-                      </button>
-                    </div>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => onToggleHide(item.id)}
+                  aria-label={isHidden ? `Show ${item.label}` : `Hide ${item.label}`}
+                  title={isHidden ? 'Show element' : 'Hide element'}
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isHidden
+                      ? 'bg-light-surface-container-highest text-light-on-surface'
+                      : 'text-light-on-surface-variant hover:bg-white'
+                  }`}
+                >
+                  {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </aside>
   );

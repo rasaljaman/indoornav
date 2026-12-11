@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Footprints, Image as ImageIcon, Undo2, Ruler } from 'lucide-react';
+import { Footprints, Image as ImageIcon, Ruler, Undo2, ArrowLeft } from 'lucide-react';
 import { PositionTracker } from '../../lib/positioning';
 import { GpsPdrFusion } from '../../lib/gpsFusion';
 import { measureBoundary, computeTracedBoundary } from '../../lib/compoundBoundary';
@@ -7,31 +7,32 @@ import { useWalkingStepLength } from '../../lib/useWalkingStepLength';
 import { useWalkingScreen } from '../../lib/useWalkingScreen';
 
 const origin = { x: 0, y: 0, metres: 0 };
-const metres = value => value.toFixed(1) + ' m';
+const metres = (value) => value.toFixed(1) + ' m';
 
-export default function CompoundMeasurement({ busy }) {
-  const [mode, setMode] = useState('manual');
+export default function CompoundMeasurement({ busy, initialMode = 'choose' }) {
+  const [mode, setMode] = useState(initialMode); // 'choose' | 'manual' | 'setup' | 'walking' | 'trace' | 'review'
+  const [stride, setStride] = useWalkingStepLength();
   const [corners, setCorners] = useState([origin]);
   const [reading, setReading] = useState(null);
   const [fused, setFused] = useState(null);
   const [gpsInfo, setGpsInfo] = useState({ fixes: 0, accuracy: null, error: '' });
   const [result, setResult] = useState(null);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
-  const [stride, setStride] = useWalkingStepLength();
+
+  // Trace-from-map-image state
+  const [traceImg, setTraceImg] = useState(null); // { url, width, height }
+  const [scalePts, setScalePts] = useState([]);
+  const [scaleMeters, setScaleMeters] = useState('100');
+  const [traceStage, setTraceStage] = useState('scale'); // 'scale' | 'corners'
+  const [traceCorners, setTraceCorners] = useState([]);
+  const traceSvgRef = useRef(null);
+  const traceGroupRef = useRef(null);
+
   const tracker = useRef(null);
   const fusionRef = useRef(new GpsPdrFusion());
   const geoWatch = useRef(null);
   const bearingListener = useRef(null);
-  const [starting, setStarting] = useState(false);
-
-  // Trace from map/image state
-  const [traceImg, setTraceImg] = useState(null); // { url, width, height }
-  const [traceStage, setTraceStage] = useState('scale'); // 'scale' | 'corners'
-  const [scalePts, setScalePts] = useState([]);
-  const [scaleMeters, setScaleMeters] = useState('100');
-  const [traceCorners, setTraceCorners] = useState([]);
-  const traceSvgRef = useRef(null);
-  const traceGroupRef = useRef(null);
 
   useWalkingScreen(mode === 'walking' && reading?.status !== 'paused');
 
@@ -53,7 +54,7 @@ export default function CompoundMeasurement({ busy }) {
     if (traceImg?.url) URL.revokeObjectURL(traceImg.url);
   }, []);
 
-  function reset(next) {
+  function reset(nextMode) {
     stopSensors();
     fusionRef.current.reset(0);
     setStarting(false);
@@ -66,7 +67,7 @@ export default function CompoundMeasurement({ busy }) {
     setScalePts([]);
     setTraceCorners([]);
     setTraceStage('scale');
-    setMode(next);
+    setMode(nextMode);
   }
 
   function handleTraceImageChange(e) {
@@ -81,6 +82,10 @@ export default function CompoundMeasurement({ busy }) {
       setTraceCorners([]);
       setTraceStage('scale');
       setError('');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setError('Could not load that image file.');
     };
     img.src = url;
   }
@@ -104,18 +109,18 @@ export default function CompoundMeasurement({ busy }) {
     setError('');
     if (traceStage === 'scale') {
       setScalePts((prev) => (prev.length >= 2 ? [{ x, y }] : [...prev, { x, y }]));
-    } else {
+    } else if (traceStage === 'corners') {
       setTraceCorners((prev) => [...prev, { x, y }]);
     }
   }
 
-  const scalePixelDist =
+  const scalePx =
     scalePts.length === 2
       ? Math.hypot(scalePts[1].x - scalePts[0].x, scalePts[1].y - scalePts[0].y)
       : 0;
   const parsedScaleMeters = parseFloat(scaleMeters);
   const tracePpm =
-    scalePixelDist > 1 && parsedScaleMeters > 0 ? scalePixelDist / parsedScaleMeters : 0;
+    scalePx > 1 && parsedScaleMeters > 0 ? scalePx / parsedScaleMeters : 0;
 
   function finishTrace() {
     try {
@@ -137,7 +142,9 @@ export default function CompoundMeasurement({ busy }) {
     try {
       const permission = await PositionTracker.requestPermission();
       if (tracker.current !== walk) return;
-      if (!permission.granted) throw Error('Allow motion access on your phone, or enter the dimensions manually.');
+      if (!permission.granted) {
+        throw Error('Allow motion access on your phone, or enter the dimensions manually.');
+      }
 
       const onAbsBearing = (e) => {
         if (Number.isFinite(e.alpha)) {
@@ -178,7 +185,10 @@ export default function CompoundMeasurement({ busy }) {
       walk.startWalk(0);
       setMode('walking');
     } catch (err) {
-      if (tracker.current === walk) { stopSensors(); setError(err.message); }
+      if (tracker.current === walk) {
+        stopSensors();
+        setError(err.message);
+      }
     } finally {
       if (tracker.current === walk) setStarting(false);
     }
@@ -202,29 +212,154 @@ export default function CompoundMeasurement({ busy }) {
       setError('');
       setResult(boundary);
       setMode('review');
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
-  return <div className="compound-measure">
-    {mode === 'manual' ? <>
-      <div className="atlas-inline">
-        <label>Width (m)<input type="number" name="width" min="10" max="20000" defaultValue="200" required /></label>
-        <label>Depth (m)<input type="number" name="height" min="10" max="20000" defaultValue="150" required /></label>
-      </div>
-      <div className="atlas-inline">
-        <button type="button" onClick={() => reset('setup')}><Footprints size={17}/> Walk to measure</button>
-        <button type="button" onClick={() => reset('trace')}><ImageIcon size={17}/> Trace from map image</button>
-      </div>
-    </> : <>
-      {mode === 'setup' && <>
-        <p>Stand at the first corner. Point the top of your phone along the first side. This direction will be up on your map.</p>
-        <label>Length of one step (m)
-          <select value={stride} onChange={e => setStride(Number(e.target.value))}>
-            {[...new Set([stride,...Array.from({length:27},(_,i)=>(20+i*5)/100)])].sort((a,b)=>a-b).map(v=><option key={v} value={v}>{v.toFixed(2)}</option>)}
-          </select>
-        </label>
-        <button type="button" className="atlas-primary" disabled={starting} onClick={start}>{starting ? 'Checking sensors…' : 'Start at corner 1'}</button>
-      </>}
+  const chooseCards = (
+    <div className="flex flex-col gap-2.5">
+      <button
+        type="button"
+        onClick={() => reset('manual')}
+        className="p-3.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+      >
+        <span className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center text-light-primary shrink-0">
+          <Ruler size={20} />
+        </span>
+        <div>
+          <div className="font-label text-sm font-semibold text-light-on-surface">
+            1. Enter dimensions manually
+          </div>
+          <div className="font-body text-xs text-light-on-surface-variant">
+            Set exact site width &amp; depth in metres
+          </div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => reset('setup')}
+        className="p-3.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+      >
+        <span className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center text-light-secondary shrink-0">
+          <Footprints size={20} />
+        </span>
+        <div>
+          <div className="font-label text-sm font-semibold text-light-on-surface">
+            2. Walk to measure
+          </div>
+          <div className="font-body text-xs text-light-on-surface-variant">
+            GPS + Motion fusion with live straight-line preview
+          </div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => reset('trace')}
+        className="p-3.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+      >
+        <span className="w-11 h-11 rounded-lg bg-white border border-light-outline-variant flex items-center justify-center text-light-primary shrink-0">
+          <ImageIcon size={20} />
+        </span>
+        <div>
+          <div className="font-label text-sm font-semibold text-light-on-surface">
+            3. Trace from map image
+          </div>
+          <div className="font-body text-xs text-light-on-surface-variant">
+            Upload screenshot, 2-point scale calibration, click corners
+          </div>
+        </div>
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {mode === 'choose' && chooseCards}
+
+      {mode === 'manual' && (
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => reset('choose')}
+            className="inline-flex items-center gap-1 self-start text-xs font-semibold text-light-primary hover:underline cursor-pointer"
+          >
+            <ArrowLeft size={14} /> Other measurement methods
+          </button>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-xs font-semibold text-light-on-surface">Width (m)</span>
+              <input
+                type="number"
+                name="width"
+                min="10"
+                max="20000"
+                defaultValue="200"
+                required
+                className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-light-outline-variant font-mono text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-xs font-semibold text-light-on-surface">Depth (m)</span>
+              <input
+                type="number"
+                name="height"
+                min="10"
+                max="20000"
+                defaultValue="150"
+                required
+                className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-light-outline-variant font-mono text-sm"
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {mode !== 'choose' && mode !== 'manual' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => reset('choose')}
+          className="inline-flex items-center gap-1 self-start text-xs font-semibold text-light-primary hover:underline cursor-pointer"
+        >
+          <ArrowLeft size={14} /> Change method
+        </button>
+      )}
+
+      {mode === 'setup' && (
+        <div className="flex flex-col gap-3 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3.5">
+          <p className="text-xs text-light-on-surface-variant leading-relaxed">
+            Stand at the first corner. Point the top of your phone along the first side—this direction will be up on your site map.
+          </p>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-xs font-semibold text-light-on-surface">Length of one step (m)</span>
+            <select
+              value={stride}
+              onChange={(e) => setStride(Number(e.target.value))}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-light-outline-variant font-mono text-xs"
+            >
+              {[...new Set([stride, ...Array.from({ length: 27 }, (_, i) => (20 + i * 5) / 100)])]
+                .sort((a, b) => a - b)
+                .map((v) => (
+                  <option key={v} value={v}>
+                    {v.toFixed(2)} m
+                  </option>
+                ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={starting}
+            onClick={start}
+            className="w-full min-h-[44px] rounded-xl bg-light-primary text-white hover:bg-light-primary-container font-label text-sm font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            {starting ? 'Checking sensors…' : 'Start at corner 1'}
+          </button>
+        </div>
+      )}
+
       {mode === 'walking' && (() => {
         const previewPts = current ? [...corners, current] : corners;
         const xs = previewPts.map((p) => p.x);
@@ -234,220 +369,343 @@ export default function CompoundMeasurement({ busy }) {
         const span = Math.max(4, Math.max(...xs) - minX, Math.max(...ys) - minY);
         const pad = span * 0.15;
         const r = span * 0.025;
-        return <>
-          <strong>{metres(current?.metres || 0)} walked · {corners.length} corners marked</strong>
-          <p role="status">
-            {gpsInfo.fixes > 0 && gpsInfo.accuracy !== null
-              ? `GPS + Motion active (±${Math.round(gpsInfo.accuracy)} m)`
-              : gpsInfo.error
-                ? 'Motion sensors only — enable Location for higher outdoor accuracy.'
-                : 'Acquiring GPS lock alongside motion sensors…'}
-          </p>
-          <p>
-            {corners.length >= 3
-              ? 'Tap at each new corner. When back at corner 1, tap Finish at corner 1 (do not mark corner 1 again).'
-              : 'Tap at each corner to drop a point. Straight border lines connect each corner in order.'}
-          </p>
-          <svg
-            aria-label="Live site border preview"
-            role="img"
-            viewBox={`${minX - pad} ${minY - pad} ${span + pad * 2} ${span + pad * 2}`}
-          >
-            {corners.length >= 2 && (
-              <polyline
-                points={corners.map((p) => `${p.x},${p.y}`).join(' ')}
-                fill="none"
-                stroke="#238055"
-                strokeWidth="2.5"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {current && (
-              <line
-                x1={corners.at(-1).x}
-                y1={corners.at(-1).y}
-                x2={current.x}
-                y2={current.y}
-                stroke="#488264"
-                strokeWidth="2"
-                strokeDasharray="5 4"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {corners.length >= 3 && current && (
-              <line
-                x1={current.x}
-                y1={current.y}
-                x2={corners[0].x}
-                y2={corners[0].y}
-                stroke="#94a3b8"
-                strokeWidth="1.5"
-                strokeDasharray="3 4"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {corners.map((p, i) => (
-              <circle
-                key={i}
-                cx={p.x}
-                cy={p.y}
-                r={i === 0 ? r * 1.3 : r}
-                fill={i === 0 ? '#18593c' : '#238055'}
-              />
-            ))}
-            {current && <circle cx={current.x} cy={current.y} r={r * 0.9} fill="#2563eb" />}
-          </svg>
-          {reading?.status === 'paused' ? <p role="status">The walk was interrupted. Restart at corner 1.</p>
-            : reading?.status === 'missing' && gpsInfo.fixes === 0 && <p role="status">Waiting for motion and direction readings. Check your phone’s sensor permissions.</p>}
-          {reading?.fixedHeading && <p role="status">Waiting for a direction sensor to register your turns.</p>}
-          <button type="button" className="atlas-primary" disabled={!canMark} onClick={()=>{setCorners([...corners,current]);setError('');}}>Mark corner {corners.length+1}</button>
-          <button type="button" disabled={!canFinish} onClick={finish}>Finish at corner 1</button>
-          {corners.length>1 && <button type="button" onClick={()=>{setCorners(corners.slice(0,-1));setError('');}}>Undo last corner</button>}
-        </>;
-      })()}
-      {mode === 'trace' && <>
-        <p>Upload a Google Maps screenshot or site plan, calibrate one known distance, then tap each corner of your site in order.</p>
-        <label>
-          Reference map image
-          <input type="file" accept="image/*" onChange={handleTraceImageChange} />
-        </label>
-        {traceImg && (
-          <>
-            <div className="atlas-inline" style={{ alignItems: 'flex-end' }}>
-              <label>
-                Known distance (m)
-                <input
-                  type="number"
-                  min="1"
-                  step="any"
-                  value={scaleMeters}
-                  onChange={(e) => setScaleMeters(e.target.value)}
+        return (
+          <div className="flex flex-col gap-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3.5">
+            <strong className="font-mono text-xs text-light-on-surface tabular-nums">
+              {metres(current?.metres || 0)} walked · {corners.length} corners marked
+            </strong>
+            <p role="status" className="text-xs font-medium text-light-primary">
+              {gpsInfo.fixes > 0 && gpsInfo.accuracy !== null
+                ? `GPS + Motion active (±${Math.round(gpsInfo.accuracy)} m)`
+                : gpsInfo.error
+                  ? 'Motion sensors only — enable Location for higher outdoor accuracy.'
+                  : 'Acquiring GPS lock alongside motion sensors…'}
+            </p>
+            <p className="text-xs text-light-on-surface-variant">
+              {corners.length >= 3
+                ? 'Tap at each new corner. When back at corner 1, tap Finish at corner 1 (do not mark corner 1 again).'
+                : 'Tap at each corner to drop a point. Straight border lines connect each corner in order.'}
+            </p>
+            <svg
+              aria-label="Live site border preview"
+              role="img"
+              viewBox={`${minX - pad} ${minY - pad} ${span + pad * 2} ${span + pad * 2}`}
+              className="w-full h-44 rounded-xl bg-[#F4F4F1] border border-light-outline-variant"
+            >
+              {corners.length >= 2 && (
+                <polyline
+                  points={corners.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke="#33450D"
+                  strokeWidth="2.5"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
                 />
-              </label>
-              {traceStage === 'scale' ? (
+              )}
+              {current && (
+                <line
+                  x1={corners.at(-1).x}
+                  y1={corners.at(-1).y}
+                  x2={current.x}
+                  y2={current.y}
+                  stroke="#4A5D23"
+                  strokeWidth="2"
+                  strokeDasharray="5 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {corners.length >= 3 && current && (
+                <line
+                  x1={current.x}
+                  y1={current.y}
+                  x2={corners[0].x}
+                  y2={corners[0].y}
+                  stroke="#76786B"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {corners.map((p, i) => (
+                <circle key={i} cx={p.x} cy={p.y} r={i === 0 ? r * 1.3 : r} fill={i === 0 ? '#A23E1E' : '#33450D'} />
+              ))}
+              {current && <circle cx={current.x} cy={current.y} r={r * 0.9} fill="#D1603D" />}
+            </svg>
+            {reading?.status === 'paused' ? (
+              <p role="status" className="text-xs text-light-error">
+                The walk was interrupted. Restart at corner 1.
+              </p>
+            ) : (
+              reading?.status === 'missing' &&
+              gpsInfo.fixes === 0 && (
+                <p role="status" className="text-xs text-light-secondary">
+                  Waiting for motion and direction readings. Check your phone’s sensor permissions.
+                </p>
+              )
+            )}
+            {reading?.fixedHeading && (
+              <p role="status" className="text-xs text-light-on-surface-variant">
+                Waiting for a direction sensor to register your turns.
+              </p>
+            )}
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={!canMark}
+                onClick={() => {
+                  setCorners([...corners, current]);
+                  setError('');
+                }}
+                className="w-full min-h-[44px] rounded-xl bg-light-primary text-white text-sm font-semibold disabled:opacity-45 cursor-pointer"
+              >
+                Mark corner {corners.length + 1}
+              </button>
+              <button
+                type="button"
+                disabled={!canFinish}
+                onClick={finish}
+                className="w-full min-h-[42px] rounded-xl bg-white border border-light-outline-variant text-sm font-semibold text-light-on-surface disabled:opacity-45 cursor-pointer"
+              >
+                Finish at corner 1
+              </button>
+              {corners.length > 1 && (
                 <button
                   type="button"
-                  className="atlas-primary"
-                  disabled={!(tracePpm > 0)}
-                  onClick={() => { setTraceStage('corners'); setError(''); }}
+                  onClick={() => {
+                    setCorners(corners.slice(0, -1));
+                    setError('');
+                  }}
+                  className="w-full min-h-[38px] rounded-xl bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface-variant cursor-pointer"
                 >
-                  <Ruler size={15} /> {tracePpm > 0 ? 'Set scale & trace corners' : 'Tap 2 scale points on image'}
-                </button>
-              ) : (
-                <button type="button" onClick={() => setTraceStage('scale')}>
-                  <Ruler size={15} /> Redo scale
+                  Undo last corner
                 </button>
               )}
             </div>
-            <p role="status" style={{ fontSize: '0.84rem' }}>
-              {traceStage === 'scale'
-                ? `Step 1: Tap 2 points on the image that are ${scaleMeters || '?'} m apart (${scalePts.length}/2 selected).`
-                : `Step 2: Tap each corner of the site boundary in order (${traceCorners.length} corners marked).`}
-            </p>
-            <svg
-              ref={traceSvgRef}
-              onClick={handleTraceSvgClick}
-              viewBox={`0 0 ${traceImg.width} ${traceImg.height}`}
-              style={{
-                width: '100%',
-                height: 'auto',
-                display: 'block',
-                borderRadius: '10px',
-                border: '1px solid #cbd5e1',
-                cursor: 'crosshair',
-                touchAction: 'manipulation',
-                background: '#f8fafc',
-              }}
-            >
-              <g ref={traceGroupRef}>
-                <image href={traceImg.url} x="0" y="0" width={traceImg.width} height={traceImg.height} />
-              {scalePts.length === 2 && (
-                <line
-                  x1={scalePts[0].x}
-                  y1={scalePts[0].y}
-                  x2={scalePts[1].x}
-                  y2={scalePts[1].y}
-                  stroke="#f59e0b"
-                  strokeWidth="3"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              {scalePts.map((p, i) => (
-                <circle key={`sc-${i}`} cx={p.x} cy={p.y} r={Math.max(4, traceImg.width * 0.007)} fill="#f59e0b" stroke="#fff" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-              ))}
-              {traceCorners.length >= 2 && (
-                <polyline
-                  points={traceCorners.map((p) => `${p.x},${p.y}`).join(' ')}
-                  fill="none"
-                  stroke="#16a34a"
-                  strokeWidth="3"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              {traceCorners.length >= 3 && (
-                <line
-                  x1={traceCorners.at(-1).x}
-                  y1={traceCorners.at(-1).y}
-                  x2={traceCorners[0].x}
-                  y2={traceCorners[0].y}
-                  stroke="#16a34a"
-                  strokeWidth="2"
-                  strokeDasharray="6 4"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              {traceCorners.map((p, i) => (
-                <circle
-                  key={`tc-${i}`}
-                  cx={p.x}
-                  cy={p.y}
-                  r={Math.max(4.5, traceImg.width * 0.008)}
-                  fill={i === 0 ? '#15803d' : '#2563eb'}
-                  stroke="#fff"
-                  strokeWidth="2"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
-              </g>
-            </svg>
-            {traceStage === 'corners' && (
-              <div className="atlas-inline">
-                <button
-                  type="button"
-                  disabled={!traceCorners.length}
-                  onClick={() => setTraceCorners((prev) => prev.slice(0, -1))}
-                >
-                  <Undo2 size={15} /> Undo corner
-                </button>
-                <button
-                  type="button"
-                  className="atlas-primary"
-                  disabled={traceCorners.length < 3}
-                  onClick={finishTrace}
-                >
-                  Finish boundary ({traceCorners.length})
-                </button>
+          </div>
+        );
+      })()}
+
+      {mode === 'trace' && (
+        <div className="flex flex-col gap-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3.5">
+          <p className="text-xs text-light-on-surface-variant">
+            Upload a Google Maps screenshot or site plan, calibrate one known distance, then tap each corner of your site in order.
+          </p>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-xs font-semibold text-light-on-surface">Reference map image</span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleTraceImageChange}
+              className="text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-light-primary file:text-white file:text-xs file:font-semibold cursor-pointer"
+            />
+          </label>
+          {traceImg && (
+            <>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1 flex-1 min-w-[120px]">
+                  <span className="font-label text-xs font-semibold text-light-on-surface">Known distance (m)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={scaleMeters}
+                    onChange={(e) => setScaleMeters(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-light-outline-variant font-mono text-xs"
+                  />
+                </label>
+                {traceStage === 'scale' ? (
+                  <button
+                    type="button"
+                    disabled={!(tracePpm > 0)}
+                    onClick={() => {
+                      setTraceStage('corners');
+                      setError('');
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-light-primary text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                  >
+                    <Ruler size={15} /> {tracePpm > 0 ? 'Set scale & trace corners' : 'Tap 2 scale points'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTraceStage('scale')}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface cursor-pointer"
+                  >
+                    <Ruler size={15} /> Redo scale
+                  </button>
+                )}
               </div>
-            )}
-          </>
-        )}
-      </>}
-      {mode === 'review' && result && <>
-        <strong>Estimated boundary · {metres(result.perimeter)}</strong>
-        <svg aria-label="Measured site outline" role="img" viewBox={[-1,-1,result.width+2,result.depth+2].join(' ')}>
-          <polygon points={result.points.join(' ')} fill="#daeeda" stroke="#238055" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
-        </svg>
-        <p>{metres(result.width)} wide × {metres(result.depth)} deep · {result.area.toFixed(1)} m²</p>
-        <details><summary>Side lengths · {result.sides.length} sides</summary><ol>{result.sides.map((side,i)=><li key={i}>Corner {i+1} to {(i+1)%result.sides.length+1} · {metres(side)}</li>)}</ol></details>
-        <input type="hidden" name="boundary" value={JSON.stringify(result.points)}/>
-        <input type="hidden" name="width" value={Math.max(10,Math.ceil(result.width))}/>
-        <input type="hidden" name="height" value={Math.max(10,Math.ceil(result.depth))}/>
-      </>}
-      {error && <p role="alert">{error}</p>}
-      {(mode === 'walking' || mode === 'review') && <button type="button" disabled={busy} onClick={()=>reset('setup')}>Restart measurement</button>}
-      <button type="button" disabled={busy} onClick={()=>reset('manual')}>Enter dimensions manually</button>
-    </>}
-    {(mode === 'manual' || mode === 'review') && <button type="submit" className="atlas-primary" disabled={busy}>Create site</button>}
-  </div>;
+              <p role="status" className="text-xs font-medium text-light-on-surface">
+                {traceStage === 'scale'
+                  ? `Step 1: Tap 2 points on the image that are ${scaleMeters || '?'} m apart (${scalePts.length}/2 selected).`
+                  : `Step 2: Tap each corner of the site boundary in order (${traceCorners.length} corners marked).`}
+              </p>
+              <svg
+                ref={traceSvgRef}
+                onClick={handleTraceSvgClick}
+                viewBox={`0 0 ${traceImg.width} ${traceImg.height}`}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  borderRadius: '12px',
+                  border: '1px solid #C6C8B8',
+                  cursor: 'crosshair',
+                  touchAction: 'manipulation',
+                  background: '#F4F4F1',
+                }}
+              >
+                <g ref={traceGroupRef}>
+                  <image href={traceImg.url} x="0" y="0" width={traceImg.width} height={traceImg.height} />
+                  {scalePts.length === 2 && (
+                    <line
+                      x1={scalePts[0].x}
+                      y1={scalePts[0].y}
+                      x2={scalePts[1].x}
+                      y2={scalePts[1].y}
+                      stroke="#D1603D"
+                      strokeWidth="3"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                  {scalePts.map((p, i) => (
+                    <circle
+                      key={`sc-${i}`}
+                      cx={p.x}
+                      cy={p.y}
+                      r={Math.max(4, traceImg.width * 0.007)}
+                      fill="#D1603D"
+                      stroke="#fff"
+                      strokeWidth="2"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                  {traceCorners.length >= 2 && (
+                    <polyline
+                      points={traceCorners.map((p) => `${p.x},${p.y}`).join(' ')}
+                      fill="none"
+                      stroke="#33450D"
+                      strokeWidth="3"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                  {traceCorners.length >= 3 && (
+                    <line
+                      x1={traceCorners.at(-1).x}
+                      y1={traceCorners.at(-1).y}
+                      x2={traceCorners[0].x}
+                      y2={traceCorners[0].y}
+                      stroke="#33450D"
+                      strokeWidth="2"
+                      strokeDasharray="6 4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                  {traceCorners.map((p, i) => (
+                    <circle
+                      key={`tc-${i}`}
+                      cx={p.x}
+                      cy={p.y}
+                      r={Math.max(4.5, traceImg.width * 0.008)}
+                      fill={i === 0 ? '#A23E1E' : '#33450D'}
+                      stroke="#fff"
+                      strokeWidth="2"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                </g>
+              </svg>
+              {traceStage === 'corners' && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!traceCorners.length}
+                    onClick={() => setTraceCorners((prev) => prev.slice(0, -1))}
+                    className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                  >
+                    <Undo2 size={14} /> Undo corner
+                  </button>
+                  <button
+                    type="button"
+                    disabled={traceCorners.length < 3}
+                    onClick={finishTrace}
+                    className="flex-1 min-h-[40px] px-3 rounded-xl bg-light-primary text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                  >
+                    Finish boundary ({traceCorners.length})
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {mode === 'review' && result && (
+        <div className="flex flex-col gap-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3.5">
+          <strong className="font-mono text-xs text-light-on-surface tabular-nums">
+            Estimated boundary · {metres(result.perimeter)}
+          </strong>
+          <svg
+            aria-label="Measured site outline"
+            role="img"
+            viewBox={[-1, -1, result.width + 2, result.depth + 2].join(' ')}
+            className="w-full h-36 rounded-xl bg-white border border-light-outline-variant"
+          >
+            <polygon
+              points={result.points.join(' ')}
+              fill="#E2E4D4"
+              stroke="#33450D"
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          <p className="font-mono text-xs text-light-on-surface-variant tabular-nums">
+            {metres(result.width)} wide × {metres(result.depth)} deep · {result.area.toFixed(1)} m²
+          </p>
+          <details className="text-xs">
+            <summary className="cursor-pointer font-semibold text-light-on-surface">
+              Side lengths · {result.sides.length} sides
+            </summary>
+            <ol className="mt-1.5 pl-4 list-decimal space-y-0.5 font-mono text-[11px] text-light-on-surface-variant">
+              {result.sides.map((side, i) => (
+                <li key={i}>
+                  Corner {i + 1} to {((i + 1) % result.sides.length) + 1} · {metres(side)}
+                </li>
+              ))}
+            </ol>
+          </details>
+          <input type="hidden" name="boundary" value={JSON.stringify(result.points)} />
+          <input type="hidden" name="width" value={Math.max(10, Math.ceil(result.width))} />
+          <input type="hidden" name="height" value={Math.max(10, Math.ceil(result.depth))} />
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-light-error-container text-light-on-error-container px-3 py-2 text-xs font-medium">
+          {error}
+        </p>
+      )}
+
+      {(mode === 'walking' || mode === 'review') && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => reset('setup')}
+          className="w-full min-h-[38px] rounded-xl bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface cursor-pointer"
+        >
+          Restart walk measurement
+        </button>
+      )}
+
+      {(mode === 'manual' || mode === 'review') && (
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full min-h-[46px] rounded-xl bg-light-primary text-white hover:bg-light-primary-container font-label text-sm font-semibold disabled:opacity-60 cursor-pointer"
+        >
+          {busy ? 'Creating site…' : 'Create site'}
+        </button>
+      )}
+    </div>
+  );
 }

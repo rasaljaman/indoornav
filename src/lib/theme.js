@@ -1,22 +1,32 @@
 /**
- * Room category → color palette
- * Used by both the admin map editor and the visitor Leaflet map
- * for consistent color-coded room rendering.
+ * Room category → color palette (IndoorNav Wayfinding System)
+ * Used by both the admin floor CAD editor and the visitor map.
  */
 
 export const CATEGORY_COLORS = {
-  room:'#dad5c7', hall:'#dfc5a3', classroom:'#e8d8a5', auditorium:'#dbc1af',
-  shop:'#eccba9', gym:'#b3d3af', cafeteria:'#e4c4a1', library:'#c0cbdc',
-  reception:'#d1c0d4', clinic:'#b3d7cf', storage:'#d2cec3', corridor:'#efe7d9',
-  ramp:'#cbc4db', exit:'#bbd8c3', meeting:'#d7c8dd',
-  lab: '#3B82F6',        // blue
-  office: '#6B7280',     // grey
-  washroom: '#06B6D4',   // cyan
-  department: '#10B981', // green
-  stairs: '#F97316',     // orange
-  lift: '#8B5CF6',       // purple
-  entrance: '#EF4444',   // red
-  other: '#A3A3A3',      // neutral
+  room: '#F9F9F6',
+  hall: '#EEEEEB',
+  classroom: '#F4F4F1',
+  auditorium: '#E8E8E5',
+  shop: '#F4EFE8',
+  gym: '#E2E4D4',
+  cafeteria: '#F6EAE2',
+  library: '#EDEFE8',
+  reception: '#E2FAAF',
+  clinic: '#E6EFE6',
+  storage: '#E8E8E5',
+  corridor: '#F4F4F1',
+  ramp: '#E2E4D4',
+  exit: '#FFDBD1',
+  meeting: '#EFECE6',
+  lab: '#EFECE4',
+  office: '#F4F4F1',
+  washroom: '#E5ECEB',
+  department: '#E8EAE0',
+  stairs: '#F4F4F1',
+  lift: '#E2FAAF',
+  entrance: '#FFDBD1',
+  other: '#F9F9F6',
 };
 
 /**
@@ -33,9 +43,21 @@ export function getRoomColor(room) {
  * Category display labels for the map legend.
  */
 export const CATEGORY_LABELS = {
-  room:'Room', hall:'Hall', classroom:'Classroom', auditorium:'Auditorium', shop:'Shop',
-  gym:'Gym', cafeteria:'Cafeteria', library:'Library', reception:'Reception', clinic:'Clinic',
-  storage:'Storage', corridor:'Corridor', ramp:'Ramp', exit:'Exit', meeting:'Meeting room',
+  room: 'Room',
+  hall: 'Hall',
+  classroom: 'Classroom',
+  auditorium: 'Auditorium',
+  shop: 'Shop',
+  gym: 'Gym',
+  cafeteria: 'Cafeteria',
+  library: 'Library',
+  reception: 'Reception',
+  clinic: 'Clinic',
+  storage: 'Storage',
+  corridor: 'Corridor',
+  ramp: 'Ramp',
+  exit: 'Exit',
+  meeting: 'Meeting room',
   lab: 'Lab',
   office: 'Office',
   washroom: 'Washroom',

@@ -196,9 +196,9 @@ export default function CompoundMap({
             <path
               d={'M ' + grid + ' 0 H 0 V ' + grid}
               fill="none"
-              stroke="#a7b4be"
+              stroke="#C6C8B8"
               strokeWidth={unit}
-              opacity=".4"
+              opacity=".45"
             />
           </pattern>
         </defs>
@@ -207,12 +207,12 @@ export default function CompoundMap({
           y="0"
           width={w}
           height={h}
-          fill="#eff3f0"
-          stroke="#b4c1b8"
+          fill="#F4F4F1"
+          stroke="#C6C8B8"
           strokeWidth={unit * 2}
         />
         {compound.boundary?.length >= 3 && <polygon
-          points={compound.boundary.join(' ')} fill="#deebdd" stroke="#488264"
+          points={compound.boundary.join(' ')} fill="#E2E4D4" stroke="#33450D"
           strokeWidth={unit * 2} pointerEvents="none" aria-label="Walked site boundary"
         />}
         {backgroundOverlay?.url && (
@@ -233,7 +233,7 @@ export default function CompoundMap({
             pts = f.points;
           if (!type || !pts?.length) return null;
           const active = f.id === selected,
-            color = active ? '#0b57d0' : type.color;
+            color = active ? '#A23E1E' : type.color;
           const center = pts.reduce(
             (p, v) => [p[0] + v[0] / pts.length, p[1] + v[1] / pts.length],
             [0, 0],
@@ -247,7 +247,7 @@ export default function CompoundMap({
                 <polygon
                   points={pts.join(' ')}
                   fill={type.color}
-                  stroke={active ? '#0665ed' : '#8395a4'}
+                  stroke={active ? '#A23E1E' : '#76786B'}
                   strokeWidth={unit * (active ? 3 : 1.3)}
                   strokeLinejoin="round"
                 />
@@ -262,10 +262,10 @@ export default function CompoundMap({
                       <polygon
                         key={`pv-r-${r.id}`}
                         points={r.points.join(' ')}
-                        fill={r.color || '#f1f5f9'}
-                        stroke="#64748b"
+                        fill={r.color || '#F9F9F6'}
+                        stroke="#76786B"
                         strokeWidth={unit * 0.6}
-                        opacity={0.42}
+                        opacity={0.45}
                       />
                     ))}
                     {preview.walls.map((wl) => (
@@ -275,10 +275,10 @@ export default function CompoundMap({
                         y1={wl.y1}
                         x2={wl.x2}
                         y2={wl.y2}
-                        stroke="#1e293b"
+                        stroke="#1A1C1B"
                         strokeWidth={Math.max(wl.thickness, unit * 1.4)}
                         strokeLinecap="round"
-                        opacity={0.48}
+                        opacity={0.55}
                       />
                     ))}
                     {showNames && preview.rooms.map((r) => {
@@ -370,7 +370,7 @@ export default function CompoundMap({
                   cy={y}
                   r={3 * unit}
                   fill="white"
-                  stroke="#74613e"
+                  stroke="#33450D"
                   strokeWidth={unit}
                   pointerEvents="none"
                 />
@@ -380,7 +380,7 @@ export default function CompoundMap({
           <polyline
             points={route.map((n) => [n.x, n.y]).join(' ')}
             fill="none"
-            stroke="#0879ff"
+            stroke="#D1603D"
             strokeWidth={5 * unit}
             strokeLinejoin="round"
             pointerEvents="none"
@@ -394,7 +394,7 @@ export default function CompoundMap({
                 cx={n.x}
                 cy={n.y}
                 r={7 * unit}
-                fill={i ? '#12a063' : '#0879ff'}
+                fill={i ? '#A23E1E' : '#33450D'}
                 stroke="white"
                 strokeWidth={2 * unit}
                 pointerEvents="none"
@@ -404,12 +404,12 @@ export default function CompoundMap({
         {draft.length > 0 && (
           <g>
             {featureTypes[draftKind]?.shape === 'area' && (
-              <polygon points={draft.join(' ')} fill="#1a73e833" />
+              <polygon points={draft.join(' ')} fill="rgba(209, 96, 61, 0.2)" />
             )}
             <polyline
               points={draft.join(' ')}
               fill="none"
-              stroke="#0b57d0"
+              stroke="#D1603D"
               strokeDasharray={[6 * unit, 3 * unit].join(' ')}
               strokeWidth={2.5 * unit}
             />
@@ -421,7 +421,7 @@ export default function CompoundMap({
                 cy={y}
                 r={5 * unit}
                 fill="#fff"
-                stroke="#0b57d0"
+                stroke="#D1603D"
                 strokeWidth={2 * unit}
               />
             ))}
