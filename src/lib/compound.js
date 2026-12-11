@@ -87,7 +87,7 @@ function addOutdoorGraph(features, nodes, edges) {
       (f.kind === 'entrance' || f.kind === 'gate') &&
       f.points?.[0]
     ) {
-      const snapped = snapToWalkway(f.points[0], walkwaysByCompound.get(f.compound_id) || [], 4);
+      const snapped = snapToWalkway(f.points[0], walkwaysByCompound.get(f.compound_id) || [], 12);
       if (snapped) accessPt = snapped;
     }
     if (accessPt) resolvedAccess.set(f.id, accessPt);

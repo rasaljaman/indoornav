@@ -267,11 +267,11 @@ export default function CompoundEditor({
     });
   }
 
-  const entrances = bundle.nodes.filter(
-    (n) =>
-      n.type === 'entrance' &&
-      bundle.floors.some((f) => f.id === n.floor_id && f.building_id === edit?.building_id),
+  const buildingNodes = bundle.nodes.filter((n) =>
+    bundle.floors.some((f) => f.id === n.floor_id && f.building_id === edit?.building_id),
   );
+  const entrances = buildingNodes.filter((n) => n.type === 'entrance');
+  const otherBuildingNodes = buildingNodes.filter((n) => n.type !== 'entrance');
 
   function renderPlacesPanel() {
     return (
@@ -458,14 +458,35 @@ export default function CompoundEditor({
                     className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-light-outline-variant text-xs"
                   >
                     <option value="">Unlinked</option>
-                    {entrances.map((n) => (
-                      <option value={n.id} key={n.id}>
-                        {bundle.floors.find((f) => f.id === n.floor_id)?.name} ·{' '}
-                        {n.label || 'Entrance at ' + Math.round(n.x) + ', ' + Math.round(n.y)}
-                      </option>
-                    ))}
+                    {entrances.length > 0 && (
+                      <optgroup label="Entrance waypoints">
+                        {entrances.map((n) => (
+                          <option value={n.id} key={n.id}>
+                            {bundle.floors.find((f) => f.id === n.floor_id)?.name} ·{' '}
+                            {n.label || 'Entrance at ' + Math.round(n.x) + ', ' + Math.round(n.y)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherBuildingNodes.length > 0 && (
+                      <optgroup label="Other floor waypoints">
+                        {otherBuildingNodes.map((n) => (
+                          <option value={n.id} key={n.id}>
+                            {bundle.floors.find((f) => f.id === n.floor_id)?.name} ·{' '}
+                            {n.label || n.type || 'Waypoint'} ({Math.round(n.x)}, {Math.round(n.y)})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </label>
+                <p className="text-[11px] text-light-on-surface-variant rounded-lg bg-light-surface-container-low px-2.5 py-1.5">
+                  {access && edit.entrance_node_id
+                    ? 'Outdoor footpath ↔ Indoor corridor connected.'
+                    : !edit.building_id || !edit.entrance_node_id
+                      ? 'Choose the building and indoor waypoint to bridge outdoor paths inside.'
+                      : 'Tap a footpath on the site map to connect this entrance.'}
+                </p>
               </>
             )}
 
