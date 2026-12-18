@@ -219,7 +219,8 @@
   .visitor-map-stage .atlas-zoom {
     left: 12px;
     right: auto;
-    bottom: 88px;
+    bottom: min(calc(var(--sheet-h, 76px) + 12px), calc(100dvh - 305px));
+    transition: bottom 200ms ease-out;
   }
   .visitor-map-stage .atlas-size {
     left: 12px;

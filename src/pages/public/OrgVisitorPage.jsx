@@ -49,6 +49,7 @@ import {
   routeVenue,
 } from '../../lib/compound';
 import { PositionTracker, mapBearing } from '../../lib/positioning';
+import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -1498,7 +1499,19 @@ function VenueView({ slug }) {
       {/* MAIN WORKSPACE: Full-Bleed Map on Mobile, Split Map+Drawer on Desktop */}
       <div className="relative flex-1 min-h-0 lg:grid lg:grid-cols-[1fr_390px] lg:gap-4 lg:p-4">
         {/* Interactive Map Viewport */}
-        <div className="visitor-map-stage relative w-full h-full lg:rounded-2xl lg:border lg:border-light-outline-variant overflow-hidden bg-light-surface-container-low">
+        <div
+          style={{
+            '--sheet-h':
+              sheetDragHeight != null
+                ? `${sheetDragHeight}px`
+                : sheetState === 'peek'
+                  ? '76px'
+                  : sheetState === 'expanded'
+                    ? '74dvh'
+                    : '44dvh',
+          }}
+          className="visitor-map-stage relative w-full h-full lg:rounded-2xl lg:border lg:border-light-outline-variant overflow-hidden bg-light-surface-container-low"
+        >
           {anchor?.floor_id === layer && !tracking && measured && walkingDirections.length > 0 && (
             <button
               type="button"
