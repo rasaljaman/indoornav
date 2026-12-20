@@ -15,6 +15,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../../components/ui/BrandMark';
+import heroIllustration from '../../assets/hero-indoor-navigation.jpg';
 import { useAuth } from '../../hooks/useAuth';
 import { listDownloadedOrganizations } from '../../lib/offlineCache';
 import { supabase } from '../../lib/supabase';
@@ -275,8 +276,12 @@ export default function LandingPage() {
             </div>
 
             {/* Isometric Floor-Plan Preview (Mobile stacked inside flow, Desktop right column) */}
-            <div className="md:hidden rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-4 overflow-hidden">
-              <IsometricIllustration />
+            <div className="md:hidden rounded-2xl bg-[#F9F9F6] border border-light-outline-variant overflow-hidden shadow-xs">
+              <img
+                src={heroIllustration}
+                alt="Isometric multi-floor indoor navigation preview showing an elevator route to a destination"
+                className="w-full h-auto block object-cover aspect-[16/9]"
+              />
             </div>
 
             {/* Pill Search Bar */}
@@ -345,8 +350,12 @@ export default function LandingPage() {
           </div>
 
           {/* Desktop Isometric Floor-Plan Preview */}
-          <div className="hidden md:block md:col-span-5 rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-5 overflow-hidden">
-            <IsometricIllustration />
+          <div className="hidden md:block md:col-span-5 rounded-2xl bg-[#F9F9F6] border border-light-outline-variant overflow-hidden shadow-xs">
+            <img
+              src={heroIllustration}
+              alt="Isometric multi-floor indoor navigation preview showing an elevator route to a destination"
+              className="w-full h-auto block object-cover aspect-[16/9]"
+            />
           </div>
         </section>
 
@@ -470,24 +479,5 @@ export default function LandingPage() {
         </section>
       </main>
     </div>
-  );
-}
-
-function IsometricIllustration() {
-  return (
-    <svg viewBox="0 0 326 112" className="w-full h-auto" fill="none" aria-label="Isometric indoor floor plan illustration">
-      <path d="M24 84 L163 22 L302 84 L163 106 Z" fill="#FFFFFF" stroke="#C6C8B8" strokeWidth="1.2" />
-      <path d="M72 68 L163 28 L216 51 L125 91 Z" fill="#F4F4F1" stroke="#C6C8B8" strokeWidth="1" />
-      <path d="M125 91 L216 51 L254 68 L163 102 Z" fill="#EEEEEB" stroke="#C6C8B8" strokeWidth="1" />
-      <path d="M56 76 L112 62 L156 78 L218 48" stroke="#D1603D" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="56" cy="76" r="5" fill="#33450D" />
-      <circle cx="56" cy="76" r="2" fill="#FFFFFF" />
-      <path d="M218 32 C213.6 32 210 35.6 210 40 C210 46 218 54 218 54 C218 54 226 46 226 40 C226 35.6 222.4 32 218 32 Z" fill="#A23E1E" />
-      <circle cx="218" cy="40" r="2.6" fill="#FFFFFF" />
-      <rect x="236" y="18" width="68" height="22" rx="11" fill="#FFFFFF" stroke="#C6C8B8" />
-      <text x="270" y="32" textAnchor="middle" fill="#33450D" fontFamily="Instrument Sans, sans-serif" fontSize="10" fontWeight="600">
-        F2 · Lift
-      </text>
-    </svg>
   );
 }
