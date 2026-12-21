@@ -49,6 +49,11 @@ import {
   routeVenue,
 } from '../../lib/compound';
 import { PositionTracker, mapBearing } from '../../lib/positioning';
+import {
+  detectWifiCapabilities,
+  requestWifiPermission,
+  startWifiWatch,
+} from '../../lib/wifiPositioning';
 import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
@@ -114,6 +119,9 @@ function VenueView({ slug }) {
   const [calNote, setCalNote] = useState('');
   const calTrackerRef = useRef(null);
   const calStartStepsRef = useRef(0);
+  const [wifiAssist, setWifiAssist] = useState(false);
+  const [wifiStatusMsg, setWifiStatusMsg] = useState('');
+  const wifiCapabilities = useMemo(() => detectWifiCapabilities(), []);
   const tracker = useRef(null);
 
   useEffect(() => () => calTrackerRef.current?.stop(), []);
@@ -205,6 +213,33 @@ function VenueView({ slug }) {
   useEffect(() => {
     tracker.current?.setStepLength(stride);
   }, [stride, anchor]);
+
+  useEffect(() => {
+    if (!wifiAssist || !tracking || !anchor || !tracker.current) return undefined;
+    const surveyedAps = (data?.wifi_aps || []).filter((ap) => ap.floor_id === anchor.floor_id);
+    if (!wifiCapabilities.nativeBridge) {
+      setWifiStatusMsg(wifiCapabilities.platformNote);
+      return undefined;
+    }
+    if (!surveyedAps.length) {
+      setWifiStatusMsg('No Wi-Fi AP survey on this floor yet; using QR + motion.');
+      return undefined;
+    }
+    setWifiStatusMsg('Wi-Fi assist active');
+    return startWifiWatch({
+      floorId: anchor.floor_id,
+      surveyedAps,
+      pixelsPerMeter: measured ? anchorScale : 1,
+      onFix: (fix) => tracker.current?.applyWifiFix(fix),
+      onStatus: (st) => {
+        if (st === 'wifi-rtt') setWifiStatusMsg('Wi-Fi RTT assist active');
+        else if (st === 'wifi-rssi') setWifiStatusMsg('Wi-Fi RSSI assist active');
+        else if (st === 'error' || st === 'unavailable') {
+          setWifiStatusMsg('Wi-Fi bridge unavailable; using QR + motion.');
+        }
+      },
+    });
+  }, [wifiAssist, tracking, anchor, data, measured, anchorScale, wifiCapabilities]);
 
   const floors = data?.floors || EMPTY;
   const compounds = data?.compounds || EMPTY;
@@ -1019,6 +1054,38 @@ function VenueView({ slug }) {
                 </details>
               )}
 
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-light-on-surface-variant">Wi-Fi assist</span>
+                <button
+                  type="button"
+                  aria-pressed={wifiAssist}
+                  onClick={async () => {
+                    if (wifiAssist) {
+                      setWifiAssist(false);
+                      setWifiStatusMsg('');
+                      return;
+                    }
+                    const perm = await requestWifiPermission();
+                    if (!perm.granted) {
+                      setWifiAssist(false);
+                      setWifiStatusMsg(perm.message);
+                      return;
+                    }
+                    setWifiAssist(true);
+                  }}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    wifiAssist
+                      ? 'bg-light-primary text-white border-light-primary'
+                      : 'bg-white text-light-on-surface border-light-outline-variant'
+                  }`}
+                >
+                  {wifiAssist ? 'Enabled' : 'Enable'}
+                </button>
+              </div>
+              {wifiStatusMsg && (
+                <p className="text-[11px] text-light-on-surface-variant">{wifiStatusMsg}</p>
+              )}
+
               <div className="flex items-center justify-between pt-1">
                 <a href="?check=motion" className="text-xs font-semibold text-light-primary hover:underline">
                   Movement check diagnostic
@@ -1076,6 +1143,9 @@ function VenueView({ slug }) {
               <span>Status: {live?.status || 'idle'}</span>
               <span>Since QR anchor: {(live?.walkedSinceAnchorMetres ?? 0).toFixed(2)} m</span>
               <span>Turn corr: {turnCorrectionEnabled ? 'ON' : 'OFF'}</span>
+              <span className="col-span-2">
+                Wi-Fi assist: {live?.lastWifiFix ? `${live.lastWifiFix.mode} (±${live.lastWifiFix.uncertaintyMeters}m)` : wifiCapabilities.nativeBridge ? (wifiAssist ? 'waiting' : 'off') : 'browser-unsupported'}
+              </span>
             </div>
             <div className="flex items-center gap-2 pt-1">
               <button

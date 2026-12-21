@@ -170,6 +170,7 @@ export class PositionTracker {
     this.walkedSinceAnchorMetres = 0;
     this.lastTurnStepCount = 0;
     this.lastTurnNodeId = null;
+    this.lastWifiFix = null;
     this.lastMappedStepMetres = 0;
     this.align(heading);
     this.reanchor(x, y, nodeId, edgeNodes);
@@ -216,6 +217,7 @@ export class PositionTracker {
     this.walkedSinceAnchorMetres = 0;
     this.lastTurnStepCount = this.stepCount;
     this.lastTurnNodeId = nodeId || null;
+    this.lastWifiFix = null;
     this.rawPosition = { x, y };
     this.snappedPosition = { x, y };
     this.node = this.nodes.find((n) => (nodeId ? n.id === nodeId : distance(n, { x, y }) < 0.001));
@@ -248,6 +250,63 @@ export class PositionTracker {
     return Math.round((base + statusPenalty + scalePenalty) * 100) / 100;
   }
 
+  /**
+   * Conservatively blend an external Wi-Fi RTT/RSSI fix into the current position
+   * only when the external fix is more certain than accumulated PDR drift.
+   * Never overrides a fresh QR anchor with a noisier RSSI fix.
+   */
+  applyWifiFix({ x, y, uncertaintyMeters, mode = 'wifi-rssi', apCount = 0 } = {}) {
+    if (!this.hasInitialPosition || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    if (!Number.isFinite(uncertaintyMeters) || uncertaintyMeters <= 0) return false;
+
+    const currentUncertainty = this.getUncertaintyMeters();
+    if (currentUncertainty <= uncertaintyMeters) return false;
+
+    const target = this.constrainToGraph
+      ? snapToCorridorGraph(x, y, this.nodes, this.edges)
+      : { x, y, edge: null };
+
+    const gain = Math.min(0.65, Math.max(0.2, 1 - uncertaintyMeters / (currentUncertainty + 0.01)));
+    const nextX = this.snappedPosition.x + (target.x - this.snappedPosition.x) * gain;
+    const nextY = this.snappedPosition.y + (target.y - this.snappedPosition.y) * gain;
+
+    const snappedAfter = this.constrainToGraph
+      ? snapToCorridorGraph(nextX, nextY, this.nodes, this.edges)
+      : { x: nextX, y: nextY, edge: null };
+
+    this.rawPosition = { x: nextX, y: nextY };
+    this.snappedPosition = { x: snappedAfter.x, y: snappedAfter.y };
+
+    if (snappedAfter.edge) {
+      const a = this.nodes.find((n) => n.id === snappedAfter.edge.from_node);
+      const b = this.nodes.find((n) => n.id === snappedAfter.edge.to_node);
+      if (a && b) {
+        this.edge = [a, b];
+        this.node = null;
+      }
+    }
+
+    // Reduce effective uncertainty toward the blended estimate without going below the Wi-Fi fix floor
+    const targetUncertainty = Math.max(
+      uncertaintyMeters,
+      currentUncertainty - (currentUncertainty - uncertaintyMeters) * gain,
+    );
+    const equivWalked = Math.max(
+      0,
+      (targetUncertainty - CONFIDENCE_CONFIG.baseUncertaintyMeters) /
+        CONFIDENCE_CONFIG.distanceDriftFactor,
+    );
+    this.walkedSinceAnchorMetres = Math.min(this.walkedSinceAnchorMetres || 0, equivWalked);
+    this.lastWifiFix = {
+      mode,
+      apCount,
+      uncertaintyMeters,
+      appliedAt: performance.now(),
+    };
+    this.notifyUpdate();
+    return true;
+  }
+
   notifyUpdate() {
     this.reportedHeading = this.heading;
     const uncertaintyMeters = this.getUncertaintyMeters();
@@ -268,6 +327,7 @@ export class PositionTracker {
       walkedSinceAnchorMetres: this.walkedSinceAnchorMetres || 0,
       uncertaintyMeters,
       needsQrRescan: uncertaintyMeters > CONFIDENCE_CONFIG.rescanThresholdMeters,
+      lastWifiFix: this.lastWifiFix,
       stepLengthMetres: this.stepLengthMeters,
       lastMappedStepMetres: this.lastMappedStepMetres,
       acceleration: this.acceleration,
