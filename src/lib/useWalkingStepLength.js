@@ -61,15 +61,18 @@ export function useWalkingStepLength() {
     return 0.7;
   });
 
-  function update(value) {
-    const clamped = clampStride(Number(value));
-    if (clamped === null) return;
-    setMetres(clamped);
-    try {
-      localStorage.setItem(key, String(clamped));
-    } catch {
-      /* Keep the session value. */
-    }
+  function update(valueOrFn) {
+    setMetres((prev) => {
+      const raw = typeof valueOrFn === 'function' ? valueOrFn(prev) : valueOrFn;
+      const clamped = clampStride(Number(raw));
+      if (clamped === null) return prev;
+      try {
+        localStorage.setItem(key, String(clamped));
+      } catch {
+        /* Keep the session value. */
+      }
+      return clamped;
+    });
   }
   return [metres, update];
 }

@@ -374,8 +374,22 @@ export default function VisitorMap({
   // A 60° beam centered on heading starts at (heading - 90 - 30) = (heading - 120)
   const wedgeRotation = (displayPos?.heading ?? 0) - 120;
 
+  const isEmptyFloor = !blueprintUrl && rooms.length === 0 && walls.length === 0 && nodes.length === 0;
+
   return (
     <div ref={containerRef} className="visitor-floor-canvas w-full h-full overflow-hidden relative" style={{ background: THEME.background }}>
+      {isEmptyFloor && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+          <div className="rounded-2xl bg-white/95 border border-light-outline-variant px-4 py-3 text-center shadow-sm max-w-xs">
+            <p className="font-headline text-sm font-semibold text-light-on-surface">
+              No floor plan mapped yet
+            </p>
+            <p className="mt-1 text-xs text-light-on-surface-variant">
+              This floor has no rooms, walls, or walking paths published yet.
+            </p>
+          </div>
+        </div>
+      )}
       <Stage
         ref={stageRef}
         onClick={event=>{if(event.target === event.target.getStage()) onPickPoint?.(event.target.getRelativePointerPosition());}}

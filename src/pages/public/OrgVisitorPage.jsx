@@ -511,10 +511,7 @@ function VenueView({ slug }) {
   const showResultsDropdown = searchOpen || Boolean(query.trim());
 
   const adjustStride = (delta) => {
-    setStride((prev) => {
-      const next = Math.round(Math.max(0.25, Math.min(1.5, prev + delta)) * 100) / 100;
-      return next;
-    });
+    setStride((prev) => Math.round(Math.max(0.25, Math.min(1.5, prev + delta)) * 100) / 100);
   };
 
   function renderPanelBody() {
@@ -1602,7 +1599,7 @@ function VenueView({ slug }) {
           {renderMapCanvas()}
 
           {/* MOBILE FLOATING HEADER (Search Pill, Filter Chips, Site/Building Toggle) */}
-          <header className="lg:hidden absolute top-0 left-0 right-0 z-20 px-4 pt-3 flex flex-col gap-2 pointer-events-none">
+          <header className="lg:hidden absolute top-0 left-0 right-0 z-30 px-4 pt-3 flex flex-col gap-2 pointer-events-none">
             <div className="relative pointer-events-auto">
               <form
                 role="search"

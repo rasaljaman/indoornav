@@ -360,7 +360,7 @@ export default function LandingPage() {
         </section>
 
         {/* Venue & Organization Directory */}
-        <section id="organizations" className="flex flex-col gap-3" aria-labelledby="directory-heading">
+        <section id="organizations" className="flex flex-col gap-3 scroll-mt-20" aria-labelledby="directory-heading">
           <div className="flex items-center justify-between">
             <h2 id="directory-heading" className="font-headline text-[17px] font-semibold text-light-on-surface">
               Venue Directory
