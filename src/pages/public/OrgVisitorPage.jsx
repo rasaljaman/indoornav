@@ -1598,16 +1598,27 @@ function VenueView({ slug }) {
       );
     }
     if (compound) {
-      const outdoorSeg = route?.floorSegments?.find((s) => s.floorId === outdoorLayer(compound.id));
+      const outdoorRoutes = (route?.floorSegments || [])
+        .filter((s) => s.floorId === outdoorLayer(compound.id))
+        .map((s) => s.nodes)
+        .filter((nodes) => nodes?.length > 1);
       const indoorRoutes = projectGroundFloorRouteToSite(route, compound.id, data);
-      const rawOrigin = live || (from ? endpoint(from) : null);
+      const routeStartNode =
+        !live && route?.path?.length && from?.candidateNodeIds?.length
+          ? venue?.nodes.find((n) => n.id === route.path[0])
+          : null;
+      const rawOrigin = live || routeStartNode || (from ? endpoint(from) : null);
       const originPt =
         rawOrigin && (live?.floor_id === layer || from?.layer === layer)
           ? rawOrigin
           : rawOrigin
             ? projectFloorPointToSite(live?.floor_id || from?.layer, rawOrigin, compound.id, data)
             : null;
-      const rawDest = selected ? endpoint(selected) : end;
+      const routeEndNode =
+        !selected && route?.path?.length && to?.candidateNodeIds?.length
+          ? venue?.nodes.find((n) => n.id === route.path[route.path.length - 1])
+          : null;
+      const rawDest = selected ? endpoint(selected) : routeEndNode || end;
       const destLayer = selected ? selected.layer : end?.floor_id;
       const destPt =
         rawDest && destLayer === layer
@@ -1622,7 +1633,7 @@ function VenueView({ slug }) {
           features={features.filter((f) => f.compound_id === compound.id)}
           bundle={data}
           selected={selected?.id}
-          route={outdoorSeg?.nodes || segment?.nodes}
+          routes={outdoorRoutes.length ? outdoorRoutes : segment?.nodes?.length > 1 ? [segment.nodes] : []}
           indoorRoutes={indoorRoutes}
           origin={originPt}
           destination={destPt}

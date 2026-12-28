@@ -55,6 +55,7 @@ export default function CompoundMap({
   draftKind,
   onVertex,
   route = [],
+  routes = [],
   indoorRoutes = [],
   origin,
   destination,
@@ -521,15 +522,20 @@ export default function CompoundMap({
                 />
               )),
             )}
-        {route.length > 1 && (
-          <polyline
-            points={route.map((n) => [n.x, n.y]).join(' ')}
-            fill="none"
-            stroke="#D1603D"
-            strokeWidth={5 * unit}
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
+        {(routes.length ? routes : route.length > 1 ? [route] : []).map(
+          (segNodes, idx) =>
+            segNodes.length > 1 && (
+              <polyline
+                key={`outdoor-route-${idx}`}
+                points={segNodes.map((n) => [n.x, n.y]).join(' ')}
+                fill="none"
+                stroke="#D1603D"
+                strokeWidth={5 * unit}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+            ),
         )}
         {indoorRoutes.map((item, idx) => {
           const pts = Array.isArray(item) ? item : item?.pts;
