@@ -35,6 +35,28 @@ export const groundFloor = (floors) =>
 export const outsideId = (compound, [x, y]) => compound + '/' + x + '/' + y;
 export const outdoorLayer = (id) => 'grounds/' + id;
 
+function distanceToPolygon(point, polygon) {
+  if (!point || !polygon || polygon.length < 3) return Infinity;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    const intersect =
+      yi > point[1] !== yj > point[1] &&
+      point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  if (inside) return 0;
+  let min = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const d = projectPointToSegment(point[0], point[1], a[0], a[1], b[0], b[1]).dist;
+    if (d < min) min = d;
+  }
+  return min;
+}
+
 export function closestVertex(point, points, radius = Infinity) {
   let closest = null;
   for (const p of points) {
@@ -159,19 +181,22 @@ export function makeVenue(bundle) {
       feature: f,
     });
   }
-  for (const place of places.filter((p) => p.feature.kind === 'building' && !p.nodeId)) {
-    const entranceIds = places
-      .filter(
-        (p) =>
-          p.feature.kind === 'entrance' &&
-          p.feature.building_id === place.feature.building_id &&
-          p.layer === place.layer &&
-          p.nodeId,
-      )
-      .map((p) => p.nodeId);
-    if (entranceIds.length) {
-      place.nodeId = entranceIds[0];
-      place.candidateNodeIds = entranceIds;
+  for (const place of places.filter((p) => featureTypes[p.feature?.kind]?.shape === 'area')) {
+    const isBuilding = place.feature.kind === 'building' && place.feature.building_id;
+    const matchedEntrances = places.filter((p) => {
+      if (p.feature?.kind !== 'entrance' || p.layer !== place.layer || !p.nodeId) return false;
+      if (isBuilding) return p.feature.building_id === place.feature.building_id;
+      return distanceToPolygon(p.feature.points?.[0], place.feature.points) <= 3;
+    });
+    if (matchedEntrances.length) {
+      const ids = [...new Set(matchedEntrances.map((p) => p.nodeId))];
+      if (!place.nodeId) place.nodeId = ids[0];
+      place.candidateNodeIds = place.nodeId && !ids.includes(place.nodeId) ? [place.nodeId, ...ids] : ids;
+      place.entrancePlaces = matchedEntrances.map((p) => ({
+        id: p.id,
+        name: p.name,
+        nodeId: p.nodeId,
+      }));
     }
   }
   for (const room of rooms) {

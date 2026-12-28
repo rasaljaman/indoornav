@@ -212,3 +212,31 @@ test('multi-entrance building routes via closest entrance and supports shorter i
   assert.ok(passThrough);
   assert.ok(passThrough.path.includes('in-s') && passThrough.path.includes('in-n'));
 });
+
+test('non-building ground/sports area links nearby entrances and routes via shortest entrance', () => {
+  const bundle = {
+    compounds: [{ id: 'c1', name: 'Campus' }],
+    features: [
+      { id: 'fg', compound_id: 'c1', kind: 'sports', name: 'football ground', points: [[10, 10], [40, 10], [40, 40], [10, 40]] },
+      { id: 'fp-top', compound_id: 'c1', kind: 'footpath', name: 'f8', points: [[40, 12], [60, 12]] },
+      { id: 'fp-bot', compound_id: 'c1', kind: 'footpath', name: 'f14', points: [[40, 38], [60, 38], [60, 12]] },
+      { id: 'fg-e1', compound_id: 'c1', kind: 'entrance', name: 'fg entrance 1', points: [[40, 12]] },
+      { id: 'fg-e2', compound_id: 'c1', kind: 'entrance', name: 'fg entrance 2', points: [[40, 38]] },
+      { id: 'gate', compound_id: 'c1', kind: 'gate', name: 'main gate', points: [[60, 12]] },
+    ],
+    buildings: [],
+    floors: [],
+    rooms: [],
+    nodes: [],
+    edges: [],
+    floorConnectors: [],
+  };
+  const venue = makeVenue(bundle);
+  const gate = venue.places.find((p) => p.id === 'gate');
+  const fg = venue.places.find((p) => p.id === 'fg');
+
+  assert.equal(fg.entrancePlaces.length, 2);
+  const route = routeVenue(venue, gate, fg);
+  assert.ok(route);
+  assert.equal(route.path[route.path.length - 1], 'c1/40/12');
+});

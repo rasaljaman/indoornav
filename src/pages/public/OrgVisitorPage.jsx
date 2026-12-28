@@ -370,17 +370,28 @@ function VenueView({ slug }) {
     [data, floor],
   );
 
+  const [selectedEntranceId, setSelectedEntranceId] = useState(null);
+  useEffect(() => {
+    setSelectedEntranceId(null);
+  }, [from?.id, to?.id]);
+
+  const effectiveTo = useMemo(() => {
+    if (!to || !selectedEntranceId || !to.entrancePlaces?.length) return to;
+    const picked = to.entrancePlaces.find((ep) => ep.id === selectedEntranceId);
+    return picked ? { ...to, nodeId: picked.nodeId, candidateNodeIds: [picked.nodeId] } : to;
+  }, [to, selectedEntranceId]);
+
   const stairsRoute = useMemo(
-    () => (venue && !avoidStairs ? routeVenue(venue, from, to, { avoidStairs: false, avoidLift: true }) : null),
-    [venue, from, to, avoidStairs],
+    () => (venue && !avoidStairs ? routeVenue(venue, from, effectiveTo, { avoidStairs: false, avoidLift: true }) : null),
+    [venue, from, effectiveTo, avoidStairs],
   );
   const liftRoute = useMemo(
-    () => (venue && !avoidLift ? routeVenue(venue, from, to, { avoidStairs: true, avoidLift: false }) : null),
-    [venue, from, to, avoidLift],
+    () => (venue && !avoidLift ? routeVenue(venue, from, effectiveTo, { avoidStairs: true, avoidLift: false }) : null),
+    [venue, from, effectiveTo, avoidLift],
   );
   const defaultRoute = useMemo(
-    () => (venue ? routeVenue(venue, from, to, { avoidStairs, avoidLift }) : null),
-    [venue, from, to, avoidStairs, avoidLift],
+    () => (venue ? routeVenue(venue, from, effectiveTo, { avoidStairs, avoidLift }) : null),
+    [venue, from, effectiveTo, avoidStairs, avoidLift],
   );
 
   const hasBothVerticalOptions =
@@ -401,6 +412,40 @@ function VenueView({ slug }) {
     r?.floorSegments?.length && r.floorSegments.every((s) => Number.isFinite(s.metres))
       ? r.floorSegments.reduce((sum, seg) => sum + seg.metres, 0)
       : null;
+
+  const entranceOptions = useMemo(() => {
+    if (!venue || !from || !to?.entrancePlaces || to.entrancePlaces.length < 2) return [];
+    const options = to.entrancePlaces
+      .map((ep) => {
+        const candidate = routeVenue(
+          venue,
+          from,
+          { ...to, nodeId: ep.nodeId, candidateNodeIds: [ep.nodeId] },
+          { avoidStairs, avoidLift },
+        );
+        if (!candidate) return null;
+        const metres = totalRouteMetres(candidate);
+        const seconds = metres !== null ? Math.max(10, Math.round(metres / 1.25)) : null;
+        return { ...ep, metres, seconds };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.metres ?? Infinity) - (b.metres ?? Infinity));
+    if (options.length < 2) return [];
+    const baseSec = options[0].seconds;
+    return options.map((opt, idx) => {
+      const diffSec = baseSec !== null && opt.seconds !== null ? Math.max(0, opt.seconds - baseSec) : 0;
+      const mins = opt.metres !== null ? estimateWalkMins(opt.metres) : null;
+      const diffLabel =
+        idx === 0
+          ? 'Fastest'
+          : diffSec >= 60
+            ? `+${Math.round(diffSec / 60)} min`
+            : diffSec >= 5
+              ? `+${diffSec} s`
+              : 'Similar';
+      return { ...opt, mins, diffLabel };
+    });
+  }, [venue, from, to, avoidStairs, avoidLift]);
 
   const altRoute =
     hasBothVerticalOptions && routeMode === 'auto'
@@ -879,6 +924,41 @@ function VenueView({ slug }) {
                   </span>
                 </div>
               )
+            )}
+
+            {/* Multi-entrance Route Switcher */}
+            {route && entranceOptions.length > 1 && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-light-on-surface-variant">
+                  Entrances (tap to switch route)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {entranceOptions.map((opt) => {
+                    const active = route.path?.[route.path.length - 1] === opt.nodeId;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedEntranceId(opt.id);
+                          setSectionIndex(0);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-light-primary text-white border-light-primary'
+                            : 'bg-white text-light-on-surface border-light-outline-variant hover:bg-light-surface-container-low'
+                        }`}
+                      >
+                        {opt.name}
+                        {opt.mins ? ` · ~${opt.mins} min` : ''}
+                        {opt.metres !== null ? ` (${opt.metres} m)` : ''}
+                        {` · ${opt.diffLabel}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
             {/* Accessibility Toggles */}
@@ -1650,6 +1730,11 @@ function VenueView({ slug }) {
           onSelect={(f, point) => {
             if (isWalkway(f.kind)) {
               pin(point);
+            } else if (from && to?.entrancePlaces?.some((ep) => ep.id === f.id)) {
+              setSelectedEntranceId(f.id);
+              setSelected(null);
+              setSectionIndex(0);
+              setNotice(`Switched route to ${f.name}`);
             } else {
               choose(venue.places.find((p) => p.id === f.id));
             }
