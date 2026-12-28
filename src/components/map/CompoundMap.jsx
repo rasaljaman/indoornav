@@ -533,21 +533,47 @@ export default function CompoundMap({
         )}
         {indoorRoutes.map((pts, idx) => {
           if (!pts?.length) return null;
-          const bridged =
-            route?.length >= 1 && idx === 0
-              ? [[route[route.length - 1].x, route[route.length - 1].y], ...pts]
-              : pts;
+          let bridgeLine = null;
+          if (route?.length >= 1) {
+            const outEnds = [
+              [route[0].x, route[0].y],
+              [route[route.length - 1].x, route[route.length - 1].y],
+            ];
+            const inEnds = [pts[0], pts[pts.length - 1]];
+            let bestDist = Infinity;
+            for (const oPt of outEnds) {
+              for (const iPt of inEnds) {
+                const d = Math.hypot(oPt[0] - iPt[0], oPt[1] - iPt[1]);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bridgeLine = [oPt, iPt];
+                }
+              }
+            }
+          }
           return (
-            <polyline
-              key={`indoor-route-${idx}`}
-              points={bridged.join(' ')}
-              fill="none"
-              stroke="#D1603D"
-              strokeWidth={4.5 * unit}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              pointerEvents="none"
-            />
+            <g key={`indoor-route-${idx}`} pointerEvents="none">
+              {pts.length > 1 && (
+                <polyline
+                  points={pts.join(' ')}
+                  fill="none"
+                  stroke="#D1603D"
+                  strokeWidth={4.5 * unit}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {bridgeLine && (
+                <polyline
+                  points={bridgeLine.join(' ')}
+                  fill="none"
+                  stroke="#D1603D"
+                  strokeWidth={4.5 * unit}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+            </g>
           );
         })}
         {[origin, destination].map(
