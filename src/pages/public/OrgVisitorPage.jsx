@@ -127,6 +127,7 @@ function VenueView({ slug }) {
   const [alignment, setAlignment] = useState(null);
   const [focusBuildingId, setFocusBuildingId] = useState(null);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [routeFocusNonce, setRouteFocusNonce] = useState(0);
   const [sheetState, setSheetState] = useState('default'); // 'peek' | 'default' | 'expanded'
   const [sheetDragHeight, setSheetDragHeight] = useState(null);
   const sheetDragRef = useRef(null);
@@ -533,6 +534,10 @@ function VenueView({ slug }) {
   function setEndpoint(start) {
     if (start) {
       const startPoint = endpoint(selected);
+      if (to) {
+        setFocusBuildingId(null);
+        setRouteFocusNonce((n) => n + 1);
+      }
       if (startPoint) {
         anchorAt(startPoint, selected);
       } else {
@@ -543,7 +548,11 @@ function VenueView({ slug }) {
       }
     } else {
       setTo(selected);
-      if (from) showLayerOrSiteZoom(from.layer);
+      setFocusBuildingId(null);
+      if (from) {
+        showLayerOrSiteZoom(from.layer);
+        setRouteFocusNonce((n) => n + 1);
+      }
     }
     setSectionIndex(0);
     setSelected(null);
@@ -1720,6 +1729,7 @@ function VenueView({ slug }) {
           destination={destPt}
           focusBuildingId={focusBuildingId}
           focusNonce={focusNonce}
+          routeFocusNonce={routeFocusNonce}
           onClearFocus={() => setFocusBuildingId(null)}
           onSelectRoom={(r) => {
             const roomPlace = venue?.places.find((pl) => pl.id === r.id);

@@ -67,6 +67,7 @@ export default function CompoundMap({
   backgroundOverlay = null,
   focusBuildingId = null,
   focusNonce = 0,
+  routeFocusNonce = 0,
   onClearFocus = null,
   onSelectRoom = null,
   showWalkwayNodes = false,
@@ -145,8 +146,51 @@ export default function CompoundMap({
     const bh = Math.max(8, maxY - minY);
     const targetZoom = Math.max(2.4, Math.min(8, Math.min(w / (bw * 1.45), h / (bh * 1.45))));
     setZoom(targetZoom);
-    setPan([(minX + maxX) / 2 - w / 2, (minY + maxY) / 2 - h / 2]);
-  }, [focusBuildingId, focusNonce, features, w, h]);
+    const mobileShift = size.width < 768 ? 0.12 * (h / targetZoom) : 0;
+    setPan([
+      Math.max(-w / 2, Math.min(w / 2, (minX + maxX) / 2 - w / 2)),
+      Math.max(-h / 2, Math.min(h / 2, (minY + maxY) / 2 - h / 2 + mobileShift)),
+    ]);
+  }, [focusBuildingId, focusNonce, features, w, h, size.width]);
+
+  useEffect(() => {
+    if (!routeFocusNonce) return;
+    const pts = [];
+    const activeOutdoor = routes.length ? routes : route.length > 1 ? [route] : [];
+    for (const seg of activeOutdoor) {
+      for (const n of seg) if (Number.isFinite(n?.x) && Number.isFinite(n?.y)) pts.push([n.x, n.y]);
+    }
+    for (const item of indoorRoutes) {
+      const iPts = Array.isArray(item) ? item : item?.pts || [];
+      for (const p of iPts) if (Array.isArray(p) && p.length >= 2) pts.push(p);
+      for (const b of item?.bridges || []) {
+        for (const p of b) if (Array.isArray(p) && p.length >= 2) pts.push(p);
+      }
+    }
+    if (origin && Number.isFinite(origin.x) && Number.isFinite(origin.y)) pts.push([origin.x, origin.y]);
+    if (destination && Number.isFinite(destination.x) && Number.isFinite(destination.y)) pts.push([destination.x, destination.y]);
+    if (!pts.length) return;
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const bw = Math.max(12, maxX - minX);
+    const bh = Math.max(12, maxY - minY);
+    const isMobile = size.width < 768;
+    const targetZoom = Math.max(
+      1,
+      Math.min(4.2, Math.min(w / (bw * 1.45), h / (bh * (isMobile ? 2.1 : 1.55)))),
+    );
+    const nextHeight = h / targetZoom;
+    const mobileShift = isMobile && targetZoom > 1.05 ? 0.14 * nextHeight : 0;
+    setZoom(targetZoom);
+    setPan([
+      targetZoom <= 1.01 ? 0 : Math.max(-w / 2, Math.min(w / 2, (minX + maxX) / 2 - w / 2)),
+      targetZoom <= 1.01 ? 0 : Math.max(-h / 2, Math.min(h / 2, (minY + maxY) / 2 - h / 2 + mobileShift)),
+    ]);
+  }, [routeFocusNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isZoomedIn = zoom >= 2.0;
   const unit = Math.max(w / size.width, h / size.height) / zoom;
