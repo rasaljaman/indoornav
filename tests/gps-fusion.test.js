@@ -72,3 +72,32 @@ test('PositionTracker compensates upright tilt when computing yaw from DeviceOri
   t.handleDeviceOrientation({ type: 'deviceorientationabsolute', alpha: 110, beta: 90, gamma: 0, timeStamp: 30 });
   assert.equal(Math.round(t.heading), 90);
 });
+
+test('PositionTracker smooths tilt across 45 deg, captures compassHeading, and follows active route hint at forks', () => {
+  const t = new PositionTracker({
+    nodes: [
+      { id: 'start', x: 0, y: 0 },
+      { id: 'wrong', x: 40, y: -10 },
+      { id: 'right', x: 0, y: -40 },
+    ],
+    edges: [
+      { from_node: 'start', to_node: 'wrong' },
+      { from_node: 'start', to_node: 'right' },
+    ],
+    pixelsPerMeter: 1,
+    stepLengthMeters: 1.0,
+    constrainToGraph: true,
+  });
+  t.reset(0, 0, 0, 'start');
+  t.setRouteHint(['start', 'right']);
+
+  // Relative orientation locks smooth stream while absolute compassHeading is still captured for GPS alignment
+  t.handleDeviceOrientation({ type: 'deviceorientation', alpha: 100, beta: 40, gamma: 0, timeStamp: 10 });
+  t.handleDeviceOrientation({ type: 'deviceorientationabsolute', alpha: 200, beta: 48, gamma: 0, timeStamp: 20 });
+  assert.equal(t.orientationSource, 'deviceorientation');
+  assert.equal(t.compassHeading, 160);
+
+  // Even with a noisy ~45 deg drift at a fork, route hint keeps the step on the active route edge toward 'right'
+  t.simulateStep(48);
+  assert.equal(t.edge[1].id, 'right');
+});

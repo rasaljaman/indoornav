@@ -343,6 +343,11 @@ export default function CompoundMap({
               opacity=".45"
             />
           </pattern>
+          <radialGradient id="atlas-torch-beam" cx="0" cy="0" r={28 * unit} gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#2563EB" stopOpacity="0.42" />
+            <stop offset="55%" stopColor="#2563EB" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#2563EB" stopOpacity="0" />
+          </radialGradient>
         </defs>
         <rect
           x="0"
@@ -668,8 +673,8 @@ export default function CompoundMap({
             {walking && Number.isFinite(heading) && (
               <g transform={`translate(${origin.x} ${origin.y}) rotate(${heading})`}>
                 <path
-                  d={`M 0 0 L ${-10 * unit} ${-26 * unit} A ${28 * unit} ${28 * unit} 0 0 1 ${10 * unit} ${-26 * unit} Z`}
-                  fill="rgba(37, 99, 235, 0.28)"
+                  d={`M 0 0 L ${-14 * unit} ${-24 * unit} A ${28 * unit} ${28 * unit} 0 0 1 ${14 * unit} ${-24 * unit} Z`}
+                  fill="url(#atlas-torch-beam)"
                 />
               </g>
             )}

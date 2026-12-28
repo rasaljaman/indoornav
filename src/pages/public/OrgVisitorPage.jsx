@@ -52,6 +52,7 @@ import {
   routeVenue,
 } from '../../lib/compound';
 import { PositionTracker, mapBearing } from '../../lib/positioning';
+import { GpsPdrFusion } from '../../lib/gpsFusion';
 import {
   detectWifiCapabilities,
   requestWifiPermission,
@@ -144,6 +145,9 @@ function VenueView({ slug }) {
   const calStartStepsRef = useRef(0);
   const [wifiAssist, setWifiAssist] = useState(false);
   const [wifiStatusMsg, setWifiStatusMsg] = useState('');
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const gpsFusionRef = useRef(null);
+  const gpsCompassRef = useRef({ calibrated: false, mapNorthDeg: 0 });
   const wifiCapabilities = useMemo(() => detectWifiCapabilities(), []);
   const tracker = useRef(null);
 
@@ -331,6 +335,61 @@ function VenueView({ slug }) {
   }, [stride, anchor]);
 
   useEffect(() => {
+    if (!tracking || !anchor || !tracker.current || !anchor.floor_id.startsWith('grounds/')) {
+      setGpsStatusMsg('');
+      gpsFusionRef.current = null;
+      gpsCompassRef.current = { calibrated: false, mapNorthDeg: 0 };
+      return undefined;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatusMsg('Browser location unavailable; using Motion + Compass.');
+      return undefined;
+    }
+    const fusion = new GpsPdrFusion({ maxAccuracyMeters: 20, bearingDeg: 0 });
+    gpsFusionRef.current = fusion;
+    const t = tracker.current;
+    const unsubPdr = t.onUpdate((s) => {
+      fusion.updatePdr(s.rawX - anchor.x, s.rawY - anchor.y, s.walkedMetres);
+      if (Number.isFinite(s.compassHeading)) {
+        const mapNorthDeg = ((s.compassHeading - s.heading) % 360 + 360) % 360;
+        gpsCompassRef.current = { calibrated: true, mapNorthDeg };
+        fusion.setBearing(mapNorthDeg);
+      }
+    });
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (tracker.current !== t) return;
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (!Number.isFinite(accuracy) || accuracy > 20) {
+          setGpsStatusMsg(`Outdoor GPS+Wi-Fi warming up (±${Math.round(accuracy || 99)} m)…`);
+          return;
+        }
+        const fused = fusion.addGpsFix({ latitude, longitude, accuracy });
+        setGpsStatusMsg(`Outdoor GPS + OS Wi-Fi + Sensors (±${Math.round(accuracy)} m)`);
+        if (fused && fusion.pdr.metres > 0 && gpsCompassRef.current.calibrated) {
+          t.applyExternalFix({
+            x: anchor.x + fused.x,
+            y: anchor.y + fused.y,
+            uncertaintyMeters: Math.max(3.5, accuracy * 0.65),
+            mode: 'gps-wifi',
+          });
+        }
+      },
+      () => {
+        if (tracker.current === t) {
+          setGpsStatusMsg('Location permission declined; using Motion + Compass.');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 },
+    );
+    return () => {
+      unsubPdr();
+      navigator.geolocation.clearWatch(watchId);
+      gpsFusionRef.current = null;
+    };
+  }, [tracking, anchor]);
+
+  useEffect(() => {
     if (!wifiAssist || !tracking || !anchor || !tracker.current) return undefined;
     const surveyedAps = (data?.wifi_aps || []).filter((ap) => ap.floor_id === anchor.floor_id);
     if (!wifiCapabilities.nativeBridge) {
@@ -410,6 +469,10 @@ function VenueView({ slug }) {
     if (hasBothVerticalOptions && routeMode === 'stairs') return stairsRoute;
     return defaultRoute;
   }, [avoidStairs, avoidLift, hasBothVerticalOptions, routeMode, liftRoute, stairsRoute, defaultRoute]);
+
+  useEffect(() => {
+    tracker.current?.setRouteHint(route?.path || []);
+  }, [route, anchor]);
 
   const totalRouteMetres = (r) =>
     r?.floorSegments?.length && r.floorSegments.every((s) => Number.isFinite(s.metres))
@@ -1234,6 +1297,9 @@ function VenueView({ slug }) {
               ) : (
                 <>
                   <WalkReadings reading={live} />
+                  {gpsStatusMsg && (
+                    <p className="text-[11px] font-medium text-light-secondary">{gpsStatusMsg}</p>
+                  )}
                   {live?.samples >= 60 && live.stepsSinceAlignment === 0 && (
                     <p className="text-xs text-light-on-surface-variant">
                       Sensors connected. Walk a few normal steps with your phone in hand.

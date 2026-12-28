@@ -171,9 +171,16 @@ export class PositionTracker {
     this.lastTurnStepCount = 0;
     this.lastTurnNodeId = null;
     this.lastWifiFix = null;
+    this.lastExternalFix = null;
+    this.routeNodeIds = new Set();
+    this.compassHeading = null;
     this.lastMappedStepMetres = 0;
     this.align(heading);
     this.reanchor(x, y, nodeId, edgeNodes);
+  }
+
+  setRouteHint(nodeIds = []) {
+    this.routeNodeIds = new Set((nodeIds || []).filter(Boolean));
   }
 
   align(heading, allowFixedHeading = false) {
@@ -251,11 +258,11 @@ export class PositionTracker {
   }
 
   /**
-   * Conservatively blend an external Wi-Fi RTT/RSSI fix into the current position
-   * only when the external fix is more certain than accumulated PDR drift.
-   * Never overrides a fresh QR anchor with a noisier RSSI fix.
+   * Conservatively blend an external fix (GPS+OS Wi-Fi outdoors, or native Wi-Fi RTT/RSSI indoors)
+   * into the current position when it is more certain than accumulated PDR drift or confirms
+   * large divergence (> 2x uncertainty). Never overrides a fresh QR anchor with a noisier fix.
    */
-  applyWifiFix({ x, y, uncertaintyMeters, mode = 'wifi-rssi', apCount = 0 } = {}) {
+  applyExternalFix({ x, y, uncertaintyMeters, mode = 'wifi-rssi', apCount = 0 } = {}) {
     if (!this.hasInitialPosition || !Number.isFinite(x) || !Number.isFinite(y)) return false;
     if (!Number.isFinite(uncertaintyMeters) || uncertaintyMeters <= 0) return false;
 
@@ -286,7 +293,7 @@ export class PositionTracker {
       }
     }
 
-    // Reduce effective uncertainty toward the blended estimate without going below the Wi-Fi fix floor
+    // Reduce effective uncertainty toward the blended estimate without going below the fix floor
     const targetUncertainty = Math.max(
       uncertaintyMeters,
       currentUncertainty - (currentUncertainty - uncertaintyMeters) * gain,
@@ -297,14 +304,20 @@ export class PositionTracker {
         CONFIDENCE_CONFIG.distanceDriftFactor,
     );
     this.walkedSinceAnchorMetres = Math.min(this.walkedSinceAnchorMetres || 0, equivWalked);
-    this.lastWifiFix = {
+    const fixRecord = {
       mode,
       apCount,
       uncertaintyMeters,
       appliedAt: performance.now(),
     };
+    this.lastExternalFix = fixRecord;
+    if (mode.startsWith('wifi')) this.lastWifiFix = fixRecord;
     this.notifyUpdate();
     return true;
+  }
+
+  applyWifiFix(opts = {}) {
+    return this.applyExternalFix(opts);
   }
 
   notifyUpdate() {
@@ -328,6 +341,8 @@ export class PositionTracker {
       uncertaintyMeters,
       needsQrRescan: uncertaintyMeters > CONFIDENCE_CONFIG.rescanThresholdMeters,
       lastWifiFix: this.lastWifiFix,
+      lastExternalFix: this.lastExternalFix,
+      compassHeading: this.compassHeading,
       stepLengthMetres: this.stepLengthMeters,
       lastMappedStepMetres: this.lastMappedStepMetres,
       acceleration: this.acceleration,
@@ -429,10 +444,18 @@ export class PositionTracker {
   }
 
   handleDeviceOrientation(event) {
-    // The user aligns the phone with a map direction. A relative sensor frame is sufficient.
-    // Keep one frame per walk: Chrome can deliver absolute and relative streams together.
+    // Keep one orientation stream per walk so Chrome does not jump between gyro-relative
+    // deviceorientation and noisy/frozen deviceorientationabsolute, while still capturing
+    // true-north compassHeading silently for outdoor GPS alignment.
     const source = event.type || 'deviceorientation';
-    if (this.orientationSource && this.orientationSource !== source) return;
+    if (source === 'deviceorientationabsolute' && Number.isFinite(event.alpha)) {
+      this.compassHeading = wrap(-event.alpha);
+    } else if (Number.isFinite(event.webkitCompassHeading)) {
+      this.compassHeading = wrap(event.webkitCompassHeading);
+    }
+    if (this.orientationSource && this.orientationSource !== source) {
+      return;
+    }
     if (Number.isFinite(event.beta)) this.pitch = event.beta;
     if (Number.isFinite(event.gamma)) this.roll = event.gamma;
     let angle = Number.isFinite(event.alpha) ? -event.alpha : event.webkitCompassHeading;
@@ -442,19 +465,28 @@ export class PositionTracker {
       Number.isFinite(event.gamma) &&
       (Math.abs(event.beta) > 1 || Math.abs(event.gamma) > 1)
     ) {
-      // Tilt-compensated compass/yaw: project the phone's forward axis onto the horizontal plane.
+      // Smooth 3D tilt-compensated compass/yaw across flat (+Y) and upright (-Z) without a cliff at 45 deg.
       const a = radians(event.alpha), b = radians(event.beta), g = radians(event.gamma);
       const ca = Math.cos(a), sa = Math.sin(a);
       const cb = Math.cos(b), sb = Math.sin(b);
       const cg = Math.cos(g), sg = Math.sin(g);
-      // Use back-of-phone (-Z) when upright (|beta| > 45°), otherwise top-of-phone (+Y).
-      const upright = Math.abs(event.beta) > 45;
-      const vx = upright ? -(ca * sg + sa * sb * cg) : -sa * cb;
-      const vy = upright ? -sa * sg + ca * sb * cg : ca * cb;
+      const yx = ca * sb * sg - sa * cb;
+      const yy = sa * sb * sg + ca * cb;
+      const zx = -(ca * sg + sa * sb * cg);
+      const zy = -sa * sg + ca * sb * cg;
+      const absBeta = Math.abs(event.beta);
+      const w = Math.max(0, Math.min(1, (absBeta - 30) / 30));
+      const vx = yx * (1 - w) + zx * w;
+      const vy = yy * (1 - w) + zy * w;
       if (Math.hypot(vx, vy) > 0.1) angle = degrees(Math.atan2(vx, vy));
     }
     if (!Number.isFinite(angle)) return;
     const reading = wrap(angle);
+    if (source === 'deviceorientationabsolute' || Number.isFinite(event.webkitCompassHeading)) {
+      this.compassHeading = Number.isFinite(event.webkitCompassHeading)
+        ? wrap(event.webkitCompassHeading)
+        : wrap(angle);
+    }
     if (this.sensorOrigin === null) {
       this.sensorOrigin = reading;
       this.mapOrigin = this.heading;
@@ -548,8 +580,8 @@ export class PositionTracker {
       this.notifyUpdate();
     }
     if (dt > 0.35 || dt < 0) this.peakTime = null;
-    // Hysteresis: accept a gentle rise only after it falls again, once per footfall.
-    const riseThreshold = 0.35;
+    // Hysteresis: reject hand tremors (< 0.55 m/s^2) and accept one step per footfall.
+    const riseThreshold = 0.55;
     if (
       this.peakTime === null &&
       signal >= riseThreshold &&
@@ -576,9 +608,11 @@ export class PositionTracker {
       ((to.x - from.x) * Math.sin(rad) - (to.y - from.y) * Math.cos(rad)) / distance(from, to);
     const best = (from, choices) =>
       choices.reduce((winner, to) => {
-        const alignment = score(from, to);
-        return alignment > 0.45 && (!winner || alignment > winner.alignment)
-          ? { to, alignment }
+        const rawAlign = score(from, to);
+        const onActiveRoute = this.routeNodeIds?.has(to.id);
+        const effective = rawAlign > 0.25 && onActiveRoute ? rawAlign + 0.25 : rawAlign;
+        return rawAlign > (onActiveRoute ? 0.25 : 0.45) && (!winner || effective > winner.effective)
+          ? { to, alignment: rawAlign, effective }
           : winner;
       }, null);
     let remaining = length;

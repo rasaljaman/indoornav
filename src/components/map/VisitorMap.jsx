@@ -612,10 +612,18 @@ export default function VisitorMap({
               {walking && <Wedge
                 x={displayPos.x}
                 y={displayPos.y}
-                radius={42 / scale}
-                angle={60}
+                radius={34 / scale}
+                angle={65}
                 rotation={wedgeRotation}
-                fill="rgba(209, 96, 61, 0.22)"
+                fillRadialGradientStartPoint={{ x: 0, y: 0 }}
+                fillRadialGradientEndPoint={{ x: 0, y: 0 }}
+                fillRadialGradientStartRadius={0}
+                fillRadialGradientEndRadius={34 / scale}
+                fillRadialGradientColorStops={[
+                  0, 'rgba(37, 99, 235, 0.38)',
+                  0.6, 'rgba(37, 99, 235, 0.14)',
+                  1, 'rgba(37, 99, 235, 0)',
+                ]}
                 listening={false}
               />}
 
