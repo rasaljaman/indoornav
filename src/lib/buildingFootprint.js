@@ -95,11 +95,13 @@ export function buildGroundFloorPreview(buildingId, footprintPoints = [], bundle
 
 export function projectGroundFloorRouteToSite(route, compoundId, bundle) {
   if (!route?.floorSegments?.length || !compoundId || !bundle?.features?.length) return [];
+  const outdoorId = `grounds/${compoundId}`;
   const buildingFeatures = bundle.features.filter(
     (f) => f.compound_id === compoundId && f.kind === 'building' && f.building_id && f.points?.length,
   );
   const projectedSegments = [];
-  for (const seg of route.floorSegments) {
+  for (let i = 0; i < route.floorSegments.length; i++) {
+    const seg = route.floorSegments[i];
     if (!seg?.floorId || seg.floorId.startsWith('grounds/') || !seg.nodes?.length) continue;
     const floor = (bundle.floors || []).find((fl) => fl.id === seg.floorId);
     if (!floor || floor.level !== 0) continue;
@@ -110,7 +112,21 @@ export function projectGroundFloorRouteToSite(route, compoundId, bundle) {
     const origin = { x: bounds.minX, y: bounds.minY };
     const ppm = floor.real_width_m > 0 ? (floor.map_width || 1920) / floor.real_width_m : DEFAULT_FLOOR_PPM;
     const pts = seg.nodes.map((n) => floorPointToSite([n.x, n.y], origin, ppm));
-    if (pts.length >= 1) projectedSegments.push(pts);
+    if (!pts.length) continue;
+
+    // Determine exact topological bridge to adjacent outdoor segment (never guess by Euclidean distance)
+    const prevSeg = route.floorSegments[i - 1];
+    const nextSeg = route.floorSegments[i + 1];
+    const bridges = [];
+    if (prevSeg?.floorId === outdoorId && prevSeg.nodes?.length) {
+      const outEnd = prevSeg.nodes[prevSeg.nodes.length - 1];
+      bridges.push([[outEnd.x, outEnd.y], pts[0]]);
+    }
+    if (nextSeg?.floorId === outdoorId && nextSeg.nodes?.length) {
+      const outStart = nextSeg.nodes[0];
+      bridges.push([pts[pts.length - 1], [outStart.x, outStart.y]]);
+    }
+    projectedSegments.push({ pts, bridges });
   }
   return projectedSegments;
 }

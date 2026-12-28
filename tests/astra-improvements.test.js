@@ -145,7 +145,7 @@ test('PositionTracker.updateGraph preserves active walking steps, position, and 
   assert.deepEqual(tracker.snappedPosition, posBefore);
 });
 
-test('projectGroundFloorRouteToSite projects Ground floor route nodes into site metres', () => {
+test('projectGroundFloorRouteToSite projects Ground floor route nodes and bridges topologically in both directions', () => {
   const bundle = {
     features: [
       {
@@ -158,13 +158,16 @@ test('projectGroundFloorRouteToSite projects Ground floor route nodes into site 
     ],
     floors: [{ id: 'f0', building_id: 'b1', level: 0, map_width: 1000, real_width_m: 40 }], // 25 px/m
   };
+  // Even when indoor start (store at x=0 -> site x=100) is closer to outdoor (90,60) than entrance (x=500 -> site x=120),
+  // topological bridge must connect entrance (120,60) to outdoor (90,60).
   const route = {
     floorSegments: [
-      { floorId: 'grounds/c1', nodes: [{ x: 90, y: 60 }, { x: 100, y: 60 }] },
       { floorId: 'f0', nodes: [{ x: 0, y: 250 }, { x: 500, y: 250 }] },
+      { floorId: 'grounds/c1', nodes: [{ x: 90, y: 60 }, { x: 60, y: 40 }] },
     ],
   };
   const projected = projectGroundFloorRouteToSite(route, 'c1', bundle);
   assert.equal(projected.length, 1);
-  assert.deepEqual(projected[0], [[100, 60], [120, 60]]);
+  assert.deepEqual(projected[0].pts, [[100, 60], [120, 60]]);
+  assert.deepEqual(projected[0].bridges, [[[120, 60], [90, 60]]]);
 });
