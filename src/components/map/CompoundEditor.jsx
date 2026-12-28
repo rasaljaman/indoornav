@@ -465,6 +465,9 @@ export default function CompoundEditor({
                         <span className="text-xs font-semibold text-light-on-surface truncate">{f.name}</span>
                       </span>
                       <span className="font-mono text-[11px] text-light-on-surface-variant shrink-0">
+                        {f.kind === 'entrance' && !f.entrance_node_id ? (
+                          <span className="text-light-secondary font-semibold">Unlinked · </span>
+                        ) : null}
                         {featureTypes[f.kind]?.label}
                       </span>
                     </button>

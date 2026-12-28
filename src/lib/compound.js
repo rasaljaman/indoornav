@@ -160,13 +160,19 @@ export function makeVenue(bundle) {
     });
   }
   for (const place of places.filter((p) => p.feature.kind === 'building' && !p.nodeId)) {
-    place.nodeId = places.find(
-      (p) =>
-        p.feature.kind === 'entrance' &&
-        p.feature.building_id === place.feature.building_id &&
-        p.layer === place.layer &&
-        p.nodeId,
-    )?.nodeId;
+    const entranceIds = places
+      .filter(
+        (p) =>
+          p.feature.kind === 'entrance' &&
+          p.feature.building_id === place.feature.building_id &&
+          p.layer === place.layer &&
+          p.nodeId,
+      )
+      .map((p) => p.nodeId);
+    if (entranceIds.length) {
+      place.nodeId = entranceIds[0];
+      place.candidateNodeIds = entranceIds;
+    }
   }
   for (const room of rooms) {
     const floor = floors.find((f) => f.id === room.floor_id);
@@ -270,15 +276,43 @@ export function routeVenue(venue, from, to, options = false) {
     (avoidLift && (type === 'lift' || type === 'elevator'));
   const connectors = venue.connectors.filter((c) => !isBlocked(c.type));
   const walkableNodes = nodes.filter((n) => !isBlocked(n.type));
-  const route = findMultiFloorPath({
-    startId: from.nodeId,
-    endId: to.nodeId,
-    nodes: walkableNodes,
-    edges,
-    floors: venue.levels,
-    floorConnectors: connectors,
-    pixelsPerMeter: 1,
-  });
+  const fromIds = from.candidateNodeIds?.length ? from.candidateNodeIds : [from.nodeId];
+  const toIds = to.candidateNodeIds?.length ? to.candidateNodeIds : [to.nodeId];
+
+  let route = null;
+  let bestCost = Infinity;
+  for (const sId of fromIds) {
+    for (const eId of toIds) {
+      const candidate = findMultiFloorPath({
+        startId: sId,
+        endId: eId,
+        nodes: walkableNodes,
+        edges,
+        floors: venue.levels,
+        floorConnectors: connectors,
+        pixelsPerMeter: 1,
+      });
+      if (!candidate) continue;
+      let cost = 0;
+      for (const seg of candidate.floorSegments) {
+        const level = venue.levels.find((v) => v.id === seg.floorId);
+        const metresPerUnit = seg.floorId.startsWith('grounds/')
+          ? 1
+          : level?.real_width_m > 0
+            ? level.real_width_m / level.map_width
+            : 1 / 40;
+        cost += seg.nodes.reduce(
+          (sum, n, i, all) =>
+            i ? sum + Math.hypot(n.x - all[i - 1].x, n.y - all[i - 1].y) * metresPerUnit : sum,
+          0,
+        );
+      }
+      if (!route || cost < bestCost) {
+        bestCost = cost;
+        route = candidate;
+      }
+    }
+  }
   if (!route) return null;
   for (const segment of route.floorSegments) {
     const level = venue.levels.find((v) => v.id === segment.floorId);

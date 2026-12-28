@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diagnoseRouteFailure, makeVenue } from '../src/lib/compound.js';
+import { diagnoseRouteFailure, makeVenue, routeVenue } from '../src/lib/compound.js';
 import { validateQrInput } from '../src/lib/offlineCache.js';
 import { findMultiFloorPath } from '../src/lib/pathfinding.js';
 import { validateGraph } from '../src/lib/graphValidation.js';
@@ -170,4 +170,45 @@ test('projectGroundFloorRouteToSite projects Ground floor route nodes and bridge
   assert.equal(projected.length, 1);
   assert.deepEqual(projected[0].pts, [[100, 60], [120, 60]]);
   assert.deepEqual(projected[0].bridges, [[[120, 60], [90, 60]]]);
+});
+
+test('multi-entrance building routes via closest entrance and supports shorter indoor pass-through', () => {
+  const bundle = {
+    compounds: [{ id: 'c1', name: 'Campus' }],
+    features: [
+      { id: 'bfeat', compound_id: 'c1', kind: 'building', building_id: 'b1', name: 'Hblock', points: [[40, 20], [60, 20], [60, 60], [40, 60]] },
+      // Long outdoor detour around Hblock (~140 m)
+      { id: 'fp-detour', compound_id: 'c1', kind: 'footpath', name: 'Outside', points: [[50, 20], [0, 20], [0, 60], [50, 60]] },
+      { id: 'fp-north', compound_id: 'c1', kind: 'footpath', name: 'North', points: [[50, 10], [50, 20]] },
+      { id: 'fp-south', compound_id: 'c1', kind: 'footpath', name: 'South', points: [[50, 60], [50, 70]] },
+      { id: 'ent-n', compound_id: 'c1', kind: 'entrance', name: 'North Entry', building_id: 'b1', entrance_node_id: 'in-n', points: [[50, 20]] },
+      { id: 'ent-s', compound_id: 'c1', kind: 'entrance', name: 'South Entry', building_id: 'b1', entrance_node_id: 'in-s', points: [[50, 60]] },
+      { id: 'gate-s', compound_id: 'c1', kind: 'gate', name: 'South Gate', points: [[50, 70]] },
+      { id: 'gate-n', compound_id: 'c1', kind: 'gate', name: 'North Gate', points: [[50, 10]] },
+    ],
+    buildings: [{ id: 'b1', name: 'Hblock' }],
+    floors: [{ id: 'f0', building_id: 'b1', level: 0, name: 'Ground', map_width: 1000, real_width_m: 40 }],
+    rooms: [],
+    nodes: [
+      { id: 'in-n', floor_id: 'f0', type: 'entrance', x: 250, y: 0 },
+      { id: 'in-s', floor_id: 'f0', type: 'entrance', x: 250, y: 400 },
+    ],
+    edges: [{ id: 'e-in', from_node: 'in-n', to_node: 'in-s', weight: 10 }],
+    floorConnectors: [],
+  };
+  const venue = makeVenue(bundle);
+  const southGate = venue.places.find((p) => p.id === 'gate-s');
+  const northGate = venue.places.find((p) => p.id === 'gate-n');
+  const hblock = venue.places.find((p) => p.id === 'bfeat');
+
+  // Routing to Hblock from South Gate should enter via South Entry (c1/50/60), not North Entry (c1/50/20)
+  const toHblock = routeVenue(venue, southGate, hblock);
+  assert.ok(toHblock);
+  assert.equal(toHblock.path[toHblock.path.length - 1], 'c1/50/60');
+  assert.ok(!toHblock.path.includes('in-n'));
+
+  // Routing from South Gate to North Gate should pass THROUGH Hblock (in-s -> in-n) instead of 140m detour
+  const passThrough = routeVenue(venue, southGate, northGate);
+  assert.ok(passThrough);
+  assert.ok(passThrough.path.includes('in-s') && passThrough.path.includes('in-n'));
 });
