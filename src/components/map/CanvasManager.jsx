@@ -192,6 +192,7 @@ export default function CanvasManager({
   onScaleCalibrated,
   onNodeQrClick,
   onDeleteSelected,
+  onSplitEdgeAtPoint,
   gridVisible = true,
   gridSize = 20,
   snapEnabled = true,
@@ -1141,8 +1142,17 @@ export default function CanvasManager({
   };
 
   const handleEdgeClick = (e, edgeId) => {
-    if (currentTool !== 'select') return;
+    if (currentTool !== 'select' && currentTool !== 'qr') return;
     e.cancelBubble = true;
+    const isAlreadySelected = selection.id === edgeId || selection.ids?.has(edgeId);
+    if ((currentTool === 'qr' || isAlreadySelected) && onSplitEdgeAtPoint) {
+      const stage = stageRef.current;
+      const pointer = stage ? getRelativePointerPosition(stage) : null;
+      if (pointer) {
+        onSplitEdgeAtPoint(edgeId, pointer, { attachQr: currentTool === 'qr' });
+        return;
+      }
+    }
     onSelect({
       type: 'edge',
       id: edgeId,

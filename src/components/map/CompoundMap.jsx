@@ -67,6 +67,9 @@ export default function CompoundMap({
   focusNonce = 0,
   onClearFocus = null,
   onSelectRoom = null,
+  showWalkwayNodes = false,
+  selectedPathPoint = null,
+  onSelectPathPoint = null,
 }) {
   const ref = useRef(null);
   const gesture = useRef(null);
@@ -169,6 +172,7 @@ export default function CompoundMap({
       point: position(event),
       pan,
       vertex: vertex === undefined ? null : Number(vertex),
+      walkwayVertex: event.target.dataset.walkwayPoint || null,
       roomId: event.target.closest('[data-room]')?.dataset.room || null,
       id: event.target.closest('[data-feature]')?.dataset.feature,
       moved: false,
@@ -230,14 +234,24 @@ export default function CompoundMap({
     if (g.vertex !== null && onVertex) return onVertex(g.vertex, p, unit * 12);
     if (g.moved) return;
     if (onPoint) onPoint(p, unit * 12);
-    else if (g.roomId && isZoomedIn && onSelectRoom) {
+    else if (g.walkwayVertex && onSelectPathPoint) {
+      const [fId, vIdx] = g.walkwayVertex.split(':');
+      const feat = features.find((f) => f.id === fId);
+      const pt = feat?.points?.[Number(vIdx)];
+      if (feat && pt) onSelectPathPoint({ feature: feat, point: pt, isVertex: true });
+    } else if (g.roomId && isZoomedIn && onSelectRoom) {
       onSelectRoom({ id: g.roomId });
-    } else if (g.id)
-      onSelect?.(
-        features.find((f) => f.id === g.id),
-        p,
-      );
-    else onBackground?.(p);
+    } else if (g.id) {
+      const clickedFeat = features.find((f) => f.id === g.id);
+      if (clickedFeat && clickedFeat.id === selected && isWalkway(clickedFeat.kind) && onSelectPathPoint) {
+        const snapped = snapToWalkway(p, [clickedFeat], Math.max(8, 14 * unit));
+        if (snapped) {
+          onSelectPathPoint({ feature: clickedFeat, point: snapped, isVertex: false });
+          return;
+        }
+      }
+      onSelect?.(clickedFeat, p);
+    } else onBackground?.(p);
   }
   const ordered = [...features].sort((a, b) => order(a.kind) - order(b.kind));
   const grid = Math.pow(10, Math.floor(Math.log10(Math.max(w, h) / 12)));
@@ -455,6 +469,41 @@ export default function CompoundMap({
             </g>
           );
         })}
+        {showWalkwayNodes &&
+          !onPoint &&
+          ordered
+            .filter((f) => isWalkway(f.kind))
+            .flatMap((f) =>
+              f.points.map(([x, y], i) => {
+                const isSelectedPt =
+                  selectedPathPoint &&
+                  Math.hypot(selectedPathPoint[0] - x, selectedPathPoint[1] - y) < 0.05;
+                return (
+                  <circle
+                    key={`wk-pt-${f.id}-${i}`}
+                    data-walkway-point={`${f.id}:${i}`}
+                    cx={x}
+                    cy={y}
+                    r={(isSelectedPt ? 5.5 : 3.5) * unit}
+                    fill={isSelectedPt ? '#D1603D' : '#FFFFFF'}
+                    stroke={isSelectedPt ? '#FFFFFF' : '#33450D'}
+                    strokeWidth={(isSelectedPt ? 2 : 1.4) * unit}
+                    style={{ cursor: 'pointer' }}
+                  />
+                );
+              }),
+            )}
+        {selectedPathPoint && (
+          <circle
+            cx={selectedPathPoint[0]}
+            cy={selectedPathPoint[1]}
+            r={6 * unit}
+            fill="rgba(209, 96, 61, 0.25)"
+            stroke="#D1603D"
+            strokeWidth={2 * unit}
+            pointerEvents="none"
+          />
+        )}
         {onPoint &&
           ordered
             .filter((f) => isWalkway(f.kind))

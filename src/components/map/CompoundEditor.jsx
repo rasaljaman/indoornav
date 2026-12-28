@@ -17,6 +17,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import CompoundMap from './CompoundMap';
 import { snapToWalkway, featureTypes, isWalkway, outsideId } from '../../lib/compound';
+import { projectPointToSegment } from '../../lib/positioning';
 import { DEFAULT_PREVIEW_LABEL_CATEGORIES } from '../../lib/buildingFootprint';
 import { CATEGORY_LABELS } from '../../lib/theme';
 import { supabase } from '../../lib/supabase';
@@ -274,14 +275,18 @@ export default function CompoundEditor({
   );
   const [showFocusQr, setShowFocusQr] = useState(false);
   const [qrCopied, setQrCopied] = useState(false);
+  const [pathPointSelection, setPathPointSelection] = useState(null);
 
   useEffect(() => {
     setShowFocusQr(false);
     setQrCopied(false);
+    setPathPointSelection((prev) => (prev && prev.featureId === selected ? prev : null));
   }, [selected]);
 
   const focusAccessPt = focus
-    ? focus.access_point || (featureTypes[focus.kind]?.shape === 'point' && focus.points?.[0])
+    ? pathPointSelection?.point ||
+      focus.access_point ||
+      (featureTypes[focus.kind]?.shape === 'point' && focus.points?.[0])
     : null;
   const focusQrNodeId = focus && focusAccessPt ? outsideId(compound.id, focusAccessPt) : null;
   const orgSlug = bundle?.org?.slug || '';
@@ -289,6 +294,37 @@ export default function CompoundEditor({
     focusQrNodeId && orgSlug && typeof window !== 'undefined'
       ? `${window.location.origin}/${encodeURIComponent(orgSlug)}?loc=${encodeURIComponent(focusQrNodeId)}`
       : '';
+
+  async function addPointToSelectedPath() {
+    if (!focus || !isWalkway(focus.kind) || !pathPointSelection?.point) return;
+    const [px, py] = pathPointSelection.point;
+    const pts = [...(focus.points || [])];
+    let bestIdx = pts.length;
+    let bestDist = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      const proj = projectPointToSegment(px, py, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+      if (proj.dist < bestDist) {
+        bestDist = proj.dist;
+        bestIdx = i;
+      }
+    }
+    const rounded = [Math.round(px * 100) / 100, Math.round(py * 100) / 100];
+    pts.splice(bestIdx, 0, rounded);
+    await run(async () => {
+      await supabase
+        .from('compound_features')
+        .update({ points: pts, revision: focus.revision + 1 })
+        .eq('id', focus.id)
+        .eq('revision', focus.revision)
+        .select()
+        .single()
+        .throwOnError();
+      await refresh();
+      setPathPointSelection({ featureId: focus.id, point: rounded, isVertex: true });
+      setShowFocusQr(true);
+      setMessage('Path point added. You can now copy or print its QR code.');
+    });
+  }
 
   const entrances = buildingNodes.filter((n) => n.type === 'entrance');
   const otherBuildingNodes = buildingNodes.filter((n) => n.type !== 'entrance');
@@ -338,7 +374,17 @@ export default function CompoundEditor({
                   >
                     <Pencil size={13} /> Edit
                   </button>
-                  {focusQrUrl && (
+                  {pathPointSelection && !pathPointSelection.isVertex && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={addPointToSelectedPath}
+                      className="inline-flex items-center justify-center gap-1 min-h-[36px] px-3 rounded-lg bg-light-primary text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus size={13} /> Save point on path
+                    </button>
+                  )}
+                  {focusQrUrl && (!pathPointSelection || pathPointSelection.isVertex) && (
                     <button
                       type="button"
                       onClick={() => setShowFocusQr((v) => !v)}
@@ -356,7 +402,7 @@ export default function CompoundEditor({
                     <Trash2 size={13} /> Remove
                   </button>
                 </div>
-                {showFocusQr && focusQrUrl && (
+                {showFocusQr && focusQrUrl && (!pathPointSelection || pathPointSelection.isVertex) && (
                   <div className="mt-1 pt-2 border-t border-light-outline-variant flex flex-col items-center gap-2">
                     <div className="p-2 rounded-xl bg-white border border-light-outline-variant">
                       <QRCodeSVG value={focusQrUrl} size={132} />
@@ -908,8 +954,21 @@ export default function CompoundEditor({
           previewLabelCategories={previewLabels}
           backgroundOverlay={backgroundOverlay}
           selected={selected}
+          showWalkwayNodes={!edit}
+          selectedPathPoint={pathPointSelection?.point || null}
+          onSelectPathPoint={({ feature, point, isVertex }) => {
+            setSelected(feature.id);
+            setPathPointSelection({ featureId: feature.id, point, isVertex });
+            setShowFocusQr(isVertex);
+            setMessage(
+              isVertex
+                ? 'Junction selected. Click QR Code to view or print its QR.'
+                : 'Point marked on path. Click Save point on path to add it and generate a QR code.',
+            );
+          }}
           onSelect={(f) => {
             setSelected(f.id);
+            setPathPointSelection(null);
             setMessage('');
             if (f.kind === 'building') onBuilding(f.building_id);
           }}

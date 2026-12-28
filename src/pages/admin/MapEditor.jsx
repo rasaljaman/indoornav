@@ -11,6 +11,7 @@ import { ScaleCalibrationModal, BlueprintUploadModal } from '../../components/ma
 import WalkCapturePanel from '../../components/map/WalkCapturePanel';
 import { useMapHistory } from '../../hooks/useMapHistory';
 import { validateGraph } from '../../lib/graphValidation';
+import { projectPointToSegment } from '../../lib/positioning';
 import { findMultiFloorPath, findClosestNodeToRoom } from '../../lib/pathfinding';
 import { DEFAULT_FLOOR_PPM, getFootprintBounds, footprintToPerimeterWalls, findFloorBelow, seedVerticalShafts, ensureShaftWaypoints } from '../../lib/buildingFootprint';
 
@@ -711,6 +712,66 @@ function FloorEditor() {
 
   // QR Code Assignment / Removal
 
+  function handleSplitEdgeAtPoint(edgeId, point, { attachQr = false } = {}) {
+    const edge = edges.find((e) => e.id === edgeId);
+    if (!edge) return;
+    const n1 = nodes.find((n) => n.id === edge.from_node);
+    const n2 = nodes.find((n) => n.id === edge.to_node);
+    if (!n1 || !n2) return;
+    const proj = projectPointToSegment(point.x, point.y, n1.x, n1.y, n2.x, n2.y);
+    if (Math.hypot(proj.x - n1.x, proj.y - n1.y) < 12) {
+      handleSelect({ type: 'node', id: n1.id });
+      if (attachQr) handleToggleQr(n1.id);
+      return;
+    }
+    if (Math.hypot(proj.x - n2.x, proj.y - n2.y) < 12) {
+      handleSelect({ type: 'node', id: n2.id });
+      if (attachQr) handleToggleQr(n2.id);
+      return;
+    }
+    const newNodeId = crypto.randomUUID();
+    const newNode = {
+      id: newNodeId,
+      floor_id: floorId,
+      x: Math.round(proj.x * 10) / 10,
+      y: Math.round(proj.y * 10) / 10,
+      type: 'junction',
+      label: null,
+    };
+    const ppm = pixelsPerMeter > 1 ? pixelsPerMeter : 1;
+    const e1 = {
+      id: crypto.randomUUID(),
+      from_node: n1.id,
+      to_node: newNodeId,
+      weight: Math.round((Math.hypot(newNode.x - n1.x, newNode.y - n1.y) / ppm) * 100) / 100,
+    };
+    const e2 = {
+      id: crypto.randomUUID(),
+      from_node: newNodeId,
+      to_node: n2.id,
+      weight: Math.round((Math.hypot(n2.x - newNode.x, n2.y - newNode.y) / ppm) * 100) / 100,
+    };
+    pushState((prev) => ({
+      ...prev,
+      nodes: [...(prev.nodes || []), newNode],
+      edges: [...(prev.edges || []).filter((ed) => ed.id !== edgeId), e1, e2],
+      deletedEdgeIds: [...(prev.deletedEdgeIds || []), edgeId],
+      ...(attachQr
+        ? {
+            qrPoints: [
+              ...(prev.qrPoints || []),
+              {
+                id: crypto.randomUUID(),
+                node_id: newNodeId,
+                qr_code_value: `${window.location.origin}/${orgSlug}?loc=${newNodeId}`,
+              },
+            ],
+          }
+        : {}),
+    }), 'Split corridor edge at point');
+    handleSelect({ type: 'node', id: newNodeId });
+  }
+
   function handleToggleQr(nodeId) {
     if (!orgSlug) return;
     pushState(prev => {
@@ -1278,6 +1339,7 @@ function FloorEditor() {
           onScaleCalibrated={handleScaleCalibrated}
           onNodeQrClick={handleToggleQr}
           onDeleteSelected={handleDeleteSelected}
+          onSplitEdgeAtPoint={handleSplitEdgeAtPoint}
           gridVisible={gridVisible}
           gridSize={gridSize}
           snapEnabled={snapEnabled}
