@@ -128,6 +128,8 @@ function VenueView({ slug }) {
   const [focusBuildingId, setFocusBuildingId] = useState(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [routeFocusNonce, setRouteFocusNonce] = useState(0);
+  const [originFocusNonce, setOriginFocusNonce] = useState(0);
+  const [walkPromptOpen, setWalkPromptOpen] = useState(false);
   const [sheetState, setSheetState] = useState('default'); // 'peek' | 'default' | 'expanded'
   const [sheetDragHeight, setSheetDragHeight] = useState(null);
   const sheetDragRef = useRef(null);
@@ -602,7 +604,9 @@ function VenueView({ slug }) {
     }
     t.startWalk(heading);
     showLayerOrSiteZoom(anchor.floor_id);
+    if (anchor.floor_id.startsWith('grounds/')) setOriginFocusNonce((n) => n + 1);
     setTracking(true);
+    setWalkPromptOpen(false);
     setNotice('');
   }
 
@@ -967,6 +971,64 @@ function VenueView({ slug }) {
                     );
                   })}
                 </div>
+              </div>
+            )}
+
+            {/* Start Walking CTA (when route is ready) */}
+            {anchor && route && !tracking && (
+              <div className="flex flex-col gap-2">
+                {!walkPromptOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFocusBuildingId(null);
+                      showLayerOrSiteZoom(anchor.floor_id);
+                      if (anchor.floor_id.startsWith('grounds/')) setOriginFocusNonce((n) => n + 1);
+                      setWalkPromptOpen(true);
+                    }}
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-light-primary text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:bg-light-primary-container transition-colors cursor-pointer"
+                  >
+                    <Footprints size={16} aria-hidden="true" />
+                    Start walking
+                  </button>
+                ) : (
+                  <div className="rounded-xl bg-light-secondary-container/70 border border-light-secondary/35 p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-light-on-secondary-container">
+                        Hold phone straight &amp; pick your walking direction
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setWalkPromptOpen(false)}
+                        className="text-xs font-semibold text-light-on-surface-variant cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {!measured ? (
+                      <p className="text-xs text-light-on-surface-variant">
+                        This floor needs a measured scale before live walking distance can be shown.
+                      </p>
+                    ) : !walkingDirections.length ? (
+                      <p className="text-xs text-light-on-surface-variant">
+                        Move to a mapped path point to start live tracking.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {walkingDirections.map((d) => (
+                          <button
+                            type="button"
+                            key={d.id}
+                            onClick={() => startWalking(d.angle)}
+                            className="min-h-[36px] px-3 rounded-lg bg-light-primary text-white text-xs font-semibold hover:bg-light-primary-container cursor-pointer"
+                          >
+                            Start · {d.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1727,9 +1789,12 @@ function VenueView({ slug }) {
           cleanLabels
           origin={originPt}
           destination={destPt}
+          walking={tracking && live?.floor_id === layer && live?.status !== 'paused'}
+          heading={live?.heading}
           focusBuildingId={focusBuildingId}
           focusNonce={focusNonce}
           routeFocusNonce={routeFocusNonce}
+          originFocusNonce={originFocusNonce}
           onClearFocus={() => setFocusBuildingId(null)}
           onSelectRoom={(r) => {
             const roomPlace = venue?.places.find((pl) => pl.id === r.id);

@@ -59,6 +59,8 @@ export default function CompoundMap({
   indoorRoutes = [],
   origin,
   destination,
+  walking = false,
+  heading = null,
   showNames = true,
   cleanLabels = false,
   showGrid = false,
@@ -68,6 +70,7 @@ export default function CompoundMap({
   focusBuildingId = null,
   focusNonce = 0,
   routeFocusNonce = 0,
+  originFocusNonce = 0,
   onClearFocus = null,
   onSelectRoom = null,
   showWalkwayNodes = false,
@@ -81,6 +84,8 @@ export default function CompoundMap({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState([0, 0]);
   const [size,setSize]=useState({width:900,height:580});
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   useEffect(()=>{
     const observer=new ResizeObserver(([entry])=>{
       const {width,height}=entry.contentRect;
@@ -146,12 +151,12 @@ export default function CompoundMap({
     const bh = Math.max(8, maxY - minY);
     const targetZoom = Math.max(2.4, Math.min(8, Math.min(w / (bw * 1.45), h / (bh * 1.45))));
     setZoom(targetZoom);
-    const mobileShift = size.width < 768 ? 0.12 * (h / targetZoom) : 0;
+    const mobileShift = sizeRef.current.width < 768 ? 0.12 * (h / targetZoom) : 0;
     setPan([
       Math.max(-w / 2, Math.min(w / 2, (minX + maxX) / 2 - w / 2)),
       Math.max(-h / 2, Math.min(h / 2, (minY + maxY) / 2 - h / 2 + mobileShift)),
     ]);
-  }, [focusBuildingId, focusNonce, features, w, h, size.width]);
+  }, [focusBuildingId, focusNonce, features, w, h]);
 
   useEffect(() => {
     if (!routeFocusNonce) return;
@@ -191,6 +196,19 @@ export default function CompoundMap({
       targetZoom <= 1.01 ? 0 : Math.max(-h / 2, Math.min(h / 2, (minY + maxY) / 2 - h / 2 + mobileShift)),
     ]);
   }, [routeFocusNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!originFocusNonce || !origin || !Number.isFinite(origin.x) || !Number.isFinite(origin.y)) return;
+    const isMobile = sizeRef.current.width < 768;
+    const targetZoom = 3.5;
+    const nextHeight = h / targetZoom;
+    const mobileShift = isMobile ? 0.14 * nextHeight : 0;
+    setZoom(targetZoom);
+    setPan([
+      Math.max(-w / 2, Math.min(w / 2, origin.x - w / 2)),
+      Math.max(-h / 2, Math.min(h / 2, origin.y - h / 2 + mobileShift)),
+    ]);
+  }, [originFocusNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isZoomedIn = zoom >= 2.0;
   const unit = Math.max(w / size.width, h / size.height) / zoom;
@@ -308,7 +326,7 @@ export default function CompoundMap({
         viewBox={[viewX, viewY, width, height].join(' ')}
         aria-label={compound.name + ' site map'}
         role="img"
-        style={{ cursor: onPoint ? 'crosshair' : 'grab' }}
+        style={{ cursor: onPoint ? 'crosshair' : 'grab', touchAction: 'none' }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -624,20 +642,57 @@ export default function CompoundMap({
             </g>
           );
         })}
-        {[origin, destination].map(
-          (n, i) =>
-            n && (
+        {origin && (
+          <g pointerEvents="none">
+            {walking && (
               <circle
-                key={i}
-                cx={n.x}
-                cy={n.y}
-                r={7 * unit}
-                fill={i ? '#A23E1E' : '#33450D'}
-                stroke="white"
-                strokeWidth={2 * unit}
-                pointerEvents="none"
-              />
-            ),
+                cx={origin.x}
+                cy={origin.y}
+                r={15 * unit}
+                fill="rgba(37, 99, 235, 0.18)"
+              >
+                <animate
+                  attributeName="r"
+                  values={`${10 * unit};${20 * unit};${10 * unit}`}
+                  dur="1.8s"
+                  repeatCount="indefinite"
+                />
+                <animate
+                  attributeName="opacity"
+                  values="0.5;0.15;0.5"
+                  dur="1.8s"
+                  repeatCount="indefinite"
+                />
+              </circle>
+            )}
+            {walking && Number.isFinite(heading) && (
+              <g transform={`translate(${origin.x} ${origin.y}) rotate(${heading})`}>
+                <path
+                  d={`M 0 0 L ${-10 * unit} ${-26 * unit} A ${28 * unit} ${28 * unit} 0 0 1 ${10 * unit} ${-26 * unit} Z`}
+                  fill="rgba(37, 99, 235, 0.28)"
+                />
+              </g>
+            )}
+            <circle
+              cx={origin.x}
+              cy={origin.y}
+              r={7 * unit}
+              fill={walking ? '#2563EB' : '#33450D'}
+              stroke="white"
+              strokeWidth={2 * unit}
+            />
+          </g>
+        )}
+        {destination && (
+          <circle
+            cx={destination.x}
+            cy={destination.y}
+            r={7 * unit}
+            fill="#A23E1E"
+            stroke="white"
+            strokeWidth={2 * unit}
+            pointerEvents="none"
+          />
         )}
         {draft.length > 0 && (
           <g>
