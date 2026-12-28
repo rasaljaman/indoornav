@@ -42,7 +42,7 @@ export default function QRScanner({ onScanSuccess, onClose }) {
       try {
         try {
           tempStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: 'user' } },
+            video: { facingMode: { ideal: 'environment' } },
             audio: false,
           });
         } catch (firstErr) {
@@ -87,7 +87,7 @@ export default function QRScanner({ onScanSuccess, onClose }) {
       };
 
       try {
-        await html5Qr.start({ facingMode: 'user' }, config, onDecoded, onFrameError);
+        await html5Qr.start({ facingMode: 'environment' }, config, onDecoded, onFrameError);
         if (!active) {
           await html5Qr.stop().catch(() => {});
           return;
@@ -95,14 +95,14 @@ export default function QRScanner({ onScanSuccess, onClose }) {
         started = true;
         setCamStatus('active');
       } catch (startErr) {
-        // Fallback: enumerate cameras and prefer front-facing if available
+        // Fallback: enumerate cameras and prefer rear-facing if available
         try {
           const cameras = await Html5Qrcode.getCameras();
           if (!active) return;
           if (cameras && cameras.length > 0) {
-            const frontCam =
-              cameras.find((cam) => /front|user|facetime/i.test(cam.label || '')) || cameras[0];
-            await html5Qr.start(frontCam.id, config, onDecoded, onFrameError);
+            const backCam =
+              cameras.find((cam) => /back|rear|environment/i.test(cam.label || '')) || cameras[0];
+            await html5Qr.start(backCam.id, config, onDecoded, onFrameError);
             if (!active) {
               await html5Qr.stop().catch(() => {});
               return;
@@ -171,7 +171,7 @@ export default function QRScanner({ onScanSuccess, onClose }) {
         <div className="relative w-full aspect-square max-w-[270px] sm:max-w-[300px] max-h-[52vh] rounded-2xl overflow-hidden border-2 border-[#B8CF88] bg-[#111311] shadow-lg">
           <div
             id="qr-direct-reader"
-            className="w-full h-full [&_video]:object-cover [&_video]:w-full [&_video]:h-full [&_video]:scale-x-[-1]"
+            className="w-full h-full [&_video]:object-cover [&_video]:w-full [&_video]:h-full"
           />
           {/* Clean IndoorNav corner brackets */}
           <div className="pointer-events-none absolute inset-4">
@@ -200,7 +200,7 @@ export default function QRScanner({ onScanSuccess, onClose }) {
           )}
         </div>
         <p className="font-body text-xs text-center text-[#E2E4D4] px-2">
-          Point your front camera at a venue QR code to jump to that location.
+          Point your camera at a venue QR code to jump to that location.
         </p>
       </div>
 
