@@ -60,6 +60,7 @@ export default function CompoundMap({
   origin,
   destination,
   showNames = true,
+  cleanLabels = false,
   showGrid = false,
   bundle = null,
   previewLabelCategories = null,
@@ -390,7 +391,7 @@ export default function CompoundMap({
                         pointerEvents="none"
                       />
                     ))}
-                    {showNames && preview.rooms.map((r) => {
+                    {showNames && (!cleanLabels || isZoomedIn) && preview.rooms.map((r) => {
                       if (!r.name || (!isZoomedIn && !activeLabelSet.has(r.category))) return null;
                       shownRoomCats.add(r.category);
                       return (
@@ -398,10 +399,10 @@ export default function CompoundMap({
                           key={`pv-rl-${r.id}`}
                           x={r.center[0]}
                           y={r.center[1]}
-                          fontSize={unit * (isZoomedIn ? 10.5 : 9.5)}
+                          fontSize={unit * (isZoomedIn ? 10 : 9)}
                           textAnchor="middle"
                           className="atlas-label"
-                          strokeWidth={2.4 * unit}
+                          strokeWidth={2.2 * unit}
                           opacity={isZoomedIn ? 1 : 0.9}
                           pointerEvents="none"
                         >
@@ -409,7 +410,7 @@ export default function CompoundMap({
                         </text>
                       );
                     })}
-                    {showNames && preview.nodes.map((n) => {
+                    {showNames && (!cleanLabels || isZoomedIn) && preview.nodes.map((n) => {
                       if (!n.label || (!isZoomedIn && !activeLabelSet.has(n.category))) return null;
                       if (!isZoomedIn && shownRoomCats.has(n.category)) return null;
                       return (
@@ -417,10 +418,10 @@ export default function CompoundMap({
                           key={`pv-nl-${n.id}`}
                           x={n.x}
                           y={n.y}
-                          fontSize={unit * (isZoomedIn ? 10 : 9.5)}
+                          fontSize={unit * (isZoomedIn ? 9.5 : 9)}
                           textAnchor="middle"
                           className="atlas-label"
-                          strokeWidth={2.4 * unit}
+                          strokeWidth={2.2 * unit}
                           opacity={isZoomedIn ? 1 : 0.9}
                           pointerEvents="none"
                         >
@@ -449,24 +450,36 @@ export default function CompoundMap({
                   />
                 </>
               )}
-              {type.shape === 'point' && (
-                <g transform={'translate(' + pts[0].join(' ') + ') scale(' + unit + ')'}>
-                  <circle r="13" fill={color} stroke="#fff" strokeWidth="2" />
-                  <Icon x="-8" y="-8" width="16" height="16" color="white" strokeWidth={2} />
-                </g>
-              )}
-              {showNames && (
-                <text
-                  x={center[0]}
-                  y={center[1] + (type.shape === 'point' ? 25 : 4) * unit}
-                  fontSize={13 * unit}
-                  textAnchor="middle"
-                  className="atlas-label"
-                  strokeWidth={3 * unit}
-                >
-                  {f.name}
-                </text>
-              )}
+              {type.shape === 'point' && (() => {
+                const isCompactEntrance = cleanLabels && f.kind === 'entrance' && selected !== f.id;
+                const r = isCompactEntrance ? 8.5 : cleanLabels ? 11.5 : 13;
+                const iconSize = isCompactEntrance ? 11 : cleanLabels ? 14 : 16;
+                const half = iconSize / 2;
+                return (
+                  <g transform={'translate(' + pts[0].join(' ') + ') scale(' + unit + ')'}>
+                    <circle r={r} fill={color} stroke="#fff" strokeWidth={isCompactEntrance ? 1.6 : 2} />
+                    <Icon x={-half} y={-half} width={iconSize} height={iconSize} color="white" strokeWidth={2} />
+                  </g>
+                );
+              })()}
+              {showNames &&
+                (!cleanLabels ||
+                  selected === f.id ||
+                  (type.shape !== 'line' && f.kind !== 'entrance')) && (
+                  <text
+                    x={center[0]}
+                    y={
+                      center[1] +
+                      (type.shape === 'point' ? (cleanLabels ? 20 : 25) : 4) * unit
+                    }
+                    fontSize={(cleanLabels ? (selected === f.id ? 11.5 : 10.5) : 13) * unit}
+                    textAnchor="middle"
+                    className="atlas-label"
+                    strokeWidth={(cleanLabels ? 2.4 : 3) * unit}
+                  >
+                    {f.name}
+                  </text>
+                )}
             </g>
           );
         })}

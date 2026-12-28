@@ -1715,6 +1715,7 @@ function VenueView({ slug }) {
           selected={selected?.id}
           routes={outdoorRoutes.length ? outdoorRoutes : segment?.nodes?.length > 1 ? [segment.nodes] : []}
           indoorRoutes={indoorRoutes}
+          cleanLabels
           origin={originPt}
           destination={destPt}
           focusBuildingId={focusBuildingId}
