@@ -12,6 +12,29 @@ export default defineConfig({
     // Windows editors write to /mnt/c outside WSL's native file watcher.
     watch: { usePolling: Boolean(process.env.WSL_DISTRO_NAME), interval: 400 },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/konva') || id.includes('node_modules/react-konva')) {
+            return 'vendor-konva';
+          }
+          if (id.includes('node_modules/@supabase')) {
+            return 'vendor-supabase';
+          }
+          if (id.includes('node_modules/html5-qrcode')) {
+            return 'vendor-qr';
+          }
+          if (id.includes('node_modules/react-router')) {
+            return 'vendor-router';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-icons';
+          }
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

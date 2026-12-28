@@ -258,9 +258,11 @@ function FloorEditor() {
       walls,
       doors,
       qrPoints,
+      floorConnectors,
       pixelsPerMeter,
+      hasMeasuredScale: Boolean(floorData?.real_width_m > 0),
     });
-  }, [rooms, nodes, edges, walls, doors, qrPoints, pixelsPerMeter]);
+  }, [rooms, nodes, edges, walls, doors, qrPoints, floorConnectors, pixelsPerMeter, floorData]);
 
   // Selection Handler
   const handleSelect = useCallback(({ type, id, isMulti = false }) => {

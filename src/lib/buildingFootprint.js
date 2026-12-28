@@ -61,8 +61,11 @@ export function buildGroundFloorPreview(buildingId, footprintPoints = [], bundle
       };
     });
 
-  const nodes = (bundle.nodes || [])
-    .filter((n) => n.floor_id === floor.id && ['entrance', 'lift', 'elevator', 'stairs'].includes(n.type))
+  const floorNodes = (bundle.nodes || []).filter((n) => n.floor_id === floor.id);
+  const floorNodeById = new Map(floorNodes.map((n) => [n.id, n]));
+
+  const nodes = floorNodes
+    .filter((n) => ['entrance', 'lift', 'elevator', 'stairs'].includes(n.type))
     .map((n) => {
       const [x, y] = floorPointToSite([n.x, n.y], origin, ppm);
       const category = n.type === 'elevator' ? 'lift' : n.type;
@@ -76,7 +79,58 @@ export function buildGroundFloorPreview(buildingId, footprintPoints = [], bundle
       };
     });
 
-  return { floor, rooms, walls, nodes };
+  const edges = (bundle.edges || [])
+    .map((e) => {
+      const a = floorNodeById.get(e.from_node);
+      const b = floorNodeById.get(e.to_node);
+      if (!a || !b) return null;
+      const [x1, y1] = floorPointToSite([a.x, a.y], origin, ppm);
+      const [x2, y2] = floorPointToSite([b.x, b.y], origin, ppm);
+      return { id: e.id, x1, y1, x2, y2 };
+    })
+    .filter(Boolean);
+
+  return { floor, rooms, walls, nodes, edges };
+}
+
+export function projectGroundFloorRouteToSite(route, compoundId, bundle) {
+  if (!route?.floorSegments?.length || !compoundId || !bundle?.features?.length) return [];
+  const buildingFeatures = bundle.features.filter(
+    (f) => f.compound_id === compoundId && f.kind === 'building' && f.building_id && f.points?.length,
+  );
+  const projectedSegments = [];
+  for (const seg of route.floorSegments) {
+    if (!seg?.floorId || seg.floorId.startsWith('grounds/') || !seg.nodes?.length) continue;
+    const floor = (bundle.floors || []).find((fl) => fl.id === seg.floorId);
+    if (!floor || floor.level !== 0) continue;
+    const bFeat = buildingFeatures.find((f) => f.building_id === floor.building_id);
+    if (!bFeat) continue;
+    const bounds = getFootprintBounds(bFeat.points);
+    if (!bounds) continue;
+    const origin = { x: bounds.minX, y: bounds.minY };
+    const ppm = floor.real_width_m > 0 ? (floor.map_width || 1920) / floor.real_width_m : DEFAULT_FLOOR_PPM;
+    const pts = seg.nodes.map((n) => floorPointToSite([n.x, n.y], origin, ppm));
+    if (pts.length >= 1) projectedSegments.push(pts);
+  }
+  return projectedSegments;
+}
+
+export function projectFloorPointToSite(floorId, point, compoundId, bundle) {
+  if (!floorId || floorId.startsWith('grounds/') || !point || !compoundId || !bundle?.features?.length) {
+    return null;
+  }
+  const floor = (bundle.floors || []).find((fl) => fl.id === floorId);
+  if (!floor || floor.level !== 0) return null;
+  const bFeat = bundle.features.find(
+    (f) => f.compound_id === compoundId && f.kind === 'building' && f.building_id === floor.building_id && f.points?.length,
+  );
+  if (!bFeat) return null;
+  const bounds = getFootprintBounds(bFeat.points);
+  if (!bounds) return null;
+  const origin = { x: bounds.minX, y: bounds.minY };
+  const ppm = floor.real_width_m > 0 ? (floor.map_width || 1920) / floor.real_width_m : DEFAULT_FLOOR_PPM;
+  const [x, y] = floorPointToSite([point.x, point.y], origin, ppm);
+  return { x, y };
 }
 
 export function getFootprintBounds(points = []) {

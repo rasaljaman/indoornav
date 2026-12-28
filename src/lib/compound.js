@@ -296,3 +296,67 @@ export function routeVenue(venue, from, to, options = false) {
   }
   return route;
 }
+
+/**
+ * Diagnose why a route between `from` and `to` returned null without fabricating connections.
+ */
+export function diagnoseRouteFailure(venue, from, to, options = {}) {
+  if (!venue || !from || !to) {
+    return { code: 'incomplete-selection', message: 'Choose both a starting point and a destination.' };
+  }
+  if (!from.nodeId) {
+    const isGateOrOutdoor = from.layer?.startsWith('grounds/');
+    return {
+      code: 'missing-start-node',
+      message: isGateOrOutdoor
+        ? `${from.name || 'This starting point'} is not connected to a mapped footpath yet.`
+        : `${from.name || 'This starting point'} is not linked to a mapped corridor yet.`,
+    };
+  }
+  if (!to.nodeId) {
+    return {
+      code: 'missing-end-node',
+      message: `${to.name || 'This destination'} has no door or corridor connection mapped yet.`,
+    };
+  }
+
+  const avoidStairs = Boolean(options?.avoidStairs);
+  const avoidLift = Boolean(options?.avoidLift);
+  if (avoidStairs || avoidLift) {
+    const unrestricted = routeVenue(venue, from, to, { avoidStairs: false, avoidLift: false });
+    if (unrestricted) {
+      return {
+        code: 'blocked-by-preferences',
+        message:
+          avoidStairs && avoidLift
+            ? 'A route exists, but both stairs and lifts are currently avoided.'
+            : avoidStairs
+              ? 'No step-free lift route is mapped between these floors; uncheck Avoid stairs to see stairs.'
+              : 'No stair route is available without the lift; uncheck Avoid lift to see lift routes.',
+      };
+    }
+  }
+
+  const fromOutdoor = from.layer?.startsWith('grounds/');
+  const toOutdoor = to.layer?.startsWith('grounds/');
+  if (fromOutdoor !== toOutdoor) {
+    const indoorPlace = fromOutdoor ? to : from;
+    const indoorLevel = venue.levels?.find((l) => l.id === indoorPlace.layer);
+    const hasEntranceBridge = (venue.connectors || []).some(
+      (c) =>
+        c.type === 'entrance' &&
+        venue.nodes?.some((n) => (n.id === c.node_a || n.id === c.node_b) && n.floor_id === indoorPlace.layer),
+    );
+    if (!hasEntranceBridge) {
+      return {
+        code: 'missing-building-entrance',
+        message: `Outdoor paths are not yet linked to an entrance inside ${indoorLevel?.name || 'this building'}.`,
+      };
+    }
+  }
+
+  return {
+    code: 'disconnected-graph',
+    message: 'No connected walking path links these two mapped areas yet.',
+  };
+}

@@ -65,7 +65,9 @@ export function validateGraph({
   walls = [],
   doors = [],
   qrPoints = [],
+  floorConnectors = null,
   pixelsPerMeter = 1,
+  hasMeasuredScale = true,
 }) {
   const warnings = [];
   const ppm = pixelsPerMeter > 1 ? pixelsPerMeter : 1;
@@ -145,7 +147,56 @@ export function validateGraph({
     if (!wall) return null;
     const dx = wall.x2 - wall.x1;
     const dy = wall.y2 - wall.y1;
-    return {
+    // 4. Unmeasured floor scale & unpaired vertical/entry connectors
+  if (!hasMeasuredScale) {
+    warnings.push({
+      id: 'unmeasured-scale',
+      type: 'warning',
+      category: 'scale',
+      title: 'Floor scale not set',
+      message: 'Run Set scale so walking distances and QR coverage thresholds reflect real metres.',
+    });
+  }
+
+  if (Array.isArray(floorConnectors)) {
+    const linkedConnectorNodes = new Set();
+    floorConnectors.forEach((fc) => {
+      if (fc.node_a) linkedConnectorNodes.add(fc.node_a);
+      if (fc.node_b) linkedConnectorNodes.add(fc.node_b);
+    });
+    nodes.forEach((node) => {
+      const isVertical =
+        node.type === 'stairs' || node.type === 'stair' || node.type === 'lift' || node.type === 'elevator';
+      if (isVertical && !linkedConnectorNodes.has(node.id)) {
+        const label = formatNodeLabel(node);
+        warnings.push({
+          id: `unpaired-connector-${node.id}`,
+          type: 'warning',
+          category: 'connector',
+          elementId: node.id,
+          elementType: 'node',
+          nodeIds: [node.id],
+          title: `Unpaired ${label}`,
+          message: `${label} is not linked to another floor via a floor connector.`,
+        });
+      }
+      if (node.type === 'entrance' && (nodeDegrees.get(node.id) || 0) === 0) {
+        const label = formatNodeLabel(node);
+        warnings.push({
+          id: `disconnected-entry-${node.id}`,
+          type: 'warning',
+          category: 'connector',
+          elementId: node.id,
+          elementType: 'node',
+          nodeIds: [node.id],
+          title: `Disconnected ${label}`,
+          message: `${label} has no corridor edge connecting it inside the building.`,
+        });
+      }
+    });
+  }
+
+  return {
       doorId: d.id,
       wallId: wall.id,
       x: wall.x1 + (d.position_along_wall || 0.5) * dx,
@@ -352,6 +403,55 @@ export function validateGraph({
           message: Number.isFinite(nearest)
             ? `${label} has no QR anchor within 10 m (nearest is ${Math.round(nearest)} m).`
             : `${label} has no QR anchor within 10 m.`,
+        });
+      }
+    });
+  }
+
+  // 4. Unmeasured floor scale & unpaired vertical/entry connectors
+  if (!hasMeasuredScale) {
+    warnings.push({
+      id: 'unmeasured-scale',
+      type: 'warning',
+      category: 'scale',
+      title: 'Floor scale not set',
+      message: 'Run Set scale so walking distances and QR coverage thresholds reflect real metres.',
+    });
+  }
+
+  if (Array.isArray(floorConnectors)) {
+    const linkedConnectorNodes = new Set();
+    floorConnectors.forEach((fc) => {
+      if (fc.node_a) linkedConnectorNodes.add(fc.node_a);
+      if (fc.node_b) linkedConnectorNodes.add(fc.node_b);
+    });
+    nodes.forEach((node) => {
+      const isVertical =
+        node.type === 'stairs' || node.type === 'stair' || node.type === 'lift' || node.type === 'elevator';
+      if (isVertical && !linkedConnectorNodes.has(node.id)) {
+        const label = formatNodeLabel(node);
+        warnings.push({
+          id: `unpaired-connector-${node.id}`,
+          type: 'warning',
+          category: 'connector',
+          elementId: node.id,
+          elementType: 'node',
+          nodeIds: [node.id],
+          title: `Unpaired ${label}`,
+          message: `${label} is not linked to another floor via a floor connector.`,
+        });
+      }
+      if (node.type === 'entrance' && (nodeDegrees.get(node.id) || 0) === 0) {
+        const label = formatNodeLabel(node);
+        warnings.push({
+          id: `disconnected-entry-${node.id}`,
+          type: 'warning',
+          category: 'connector',
+          elementId: node.id,
+          elementType: 'node',
+          nodeIds: [node.id],
+          title: `Disconnected ${label}`,
+          message: `${label} has no corridor edge connecting it inside the building.`,
         });
       }
     });

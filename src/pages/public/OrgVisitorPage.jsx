@@ -2,6 +2,7 @@ import WalkReadings from '../../components/map/WalkReadings';
 import { useWalkingScreen } from '../../lib/useWalkingScreen';
 import {
   useWalkingStepLength,
+  STRIDE_BOUNDS,
   estimateStrideFromHeight,
   computeWalkCalibratedStride,
 } from '../../lib/useWalkingStepLength';
@@ -36,11 +37,13 @@ import QRScanner from '../../components/scanner/QRScanner';
 import { supabase } from '../../lib/supabase';
 import {
   findNodeByQrInOrgData,
+  validateQrInput,
   getFloorDataFromOrgData,
   loadOrgDataOfflineFirst,
   listenNetworkStatus,
 } from '../../lib/offlineCache';
 import {
+  diagnoseRouteFailure,
   groundFloor,
   isWalkway,
   makeVenue,
@@ -54,7 +57,11 @@ import {
   requestWifiPermission,
   startWifiWatch,
 } from '../../lib/wifiPositioning';
-import { DEFAULT_FLOOR_PPM } from '../../lib/buildingFootprint';
+import {
+  DEFAULT_FLOOR_PPM,
+  projectFloorPointToSite,
+  projectGroundFloorRouteToSite,
+} from '../../lib/buildingFootprint';
 import '../../atlas.css';
 
 const EMPTY = [];
@@ -91,6 +98,17 @@ function VenueView({ slug }) {
   const [layer, setLayer] = useState(null);
   const [error, setError] = useState('');
   const [cached, setCached] = useState(false);
+  const [cacheInfo, setCacheInfo] = useState({
+    cachedAt: null,
+    stale: false,
+    refreshing: false,
+    refreshFailed: false,
+    updated: false,
+  });
+  const [reloadToken, setReloadToken] = useState(0);
+  const pendingRefreshRef = useRef(null);
+  const sessionActiveRef = useRef(false);
+  const locAppliedRef = useRef(null);
   const [online, setOnline] = useState(navigator.onLine);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -107,6 +125,8 @@ function VenueView({ slug }) {
   const [tracking, setTracking] = useState(false);
   const [searchGroup, setSearchGroup] = useState('All');
   const [alignment, setAlignment] = useState(null);
+  const [focusBuildingId, setFocusBuildingId] = useState(null);
+  const [focusNonce, setFocusNonce] = useState(0);
   const [sheetState, setSheetState] = useState('default'); // 'peek' | 'default' | 'expanded'
   const [sheetDragHeight, setSheetDragHeight] = useState(null);
   const sheetDragRef = useRef(null);
@@ -130,14 +150,50 @@ function VenueView({ slug }) {
   useEffect(() => listenNetworkStatus(setOnline), []);
 
   useEffect(() => {
+    sessionActiveRef.current = Boolean(anchor || tracking);
+  }, [anchor, tracking]);
+
+  useEffect(() => {
     let active = true;
-    loadOrgDataOfflineFirst(slug, supabase)
+    locAppliedRef.current = null;
+    pendingRefreshRef.current = null;
+    loadOrgDataOfflineFirst(slug, supabase, {
+      onRefresh: (fresh) => {
+        if (!active || !fresh?.data) return;
+        if (sessionActiveRef.current) {
+          // Defer applying fresh map geometry while user is anchored or walking
+          pendingRefreshRef.current = fresh.data;
+          setCacheInfo((prev) => ({ ...prev, refreshing: false, refreshFailed: false, stale: false }));
+          return;
+        }
+        setData(fresh.data);
+        setCached(false);
+        setCacheInfo({
+          cachedAt: fresh.cachedAt,
+          stale: false,
+          refreshing: false,
+          refreshFailed: false,
+          updated: true,
+        });
+      },
+      onRefreshError: () => {
+        if (!active) return;
+        setCacheInfo((prev) => ({ ...prev, refreshing: false, refreshFailed: true }));
+      },
+    })
       .then((r) => {
         if (!active) return;
         if (!r.data) throw Error('Connect once to download this map for offline use.');
         setData(r.data);
         setCached(r.fromCache);
-        setLayer(r.data.compounds?.length ? outdoorLayer(r.data.compounds[0].id) : null);
+        setCacheInfo({
+          cachedAt: r.cachedAt || null,
+          stale: Boolean(r.stale),
+          refreshing: Boolean(r.fromCache && navigator.onLine),
+          refreshFailed: false,
+          updated: false,
+        });
+        setLayer((prev) => prev || (r.data.compounds?.length ? outdoorLayer(r.data.compounds[0].id) : null));
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -145,7 +201,7 @@ function VenueView({ slug }) {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, reloadToken]);
 
   const venue = useMemo(() => (data ? makeVenue(data) : null), [data]);
   const anchorLevel = venue?.levels.find((level) => level.id === anchor?.floor_id);
@@ -159,42 +215,91 @@ function VenueView({ slug }) {
       : null;
   const measured = anchorHasMeasuredScale && Number.isFinite(anchorScale) && anchorScale > 0;
 
-  const anchorAt = useCallback((n, place) => {
-    setAnchor({ ...n });
-    setTracking(false);
-    setAlignment(null);
-    setLive(null);
-    setLayer(n.floor_id);
-    setSelected(null);
-    setQuery('');
-    setSearchOpen(false);
-    setNotice('');
-    setFrom(place || { nodeId: n.id, layer: n.floor_id, name: n.label || 'Scanned location' });
-  }, []);
+  const showLayerOrSiteZoom = useCallback(
+    (targetLayerId) => {
+      if (!targetLayerId) return;
+      if (targetLayerId.startsWith('grounds/')) {
+        setLayer(targetLayerId);
+        return;
+      }
+      const targetFloor = data?.floors?.find((fl) => fl.id === targetLayerId);
+      if (targetFloor && targetFloor.level === 0) {
+        const bFeat = data?.features?.find(
+          (f) => f.kind === 'building' && f.building_id === targetFloor.building_id,
+        );
+        if (bFeat) {
+          setLayer(outdoorLayer(bFeat.compound_id));
+          setFocusBuildingId(targetFloor.building_id);
+          setFocusNonce((n) => n + 1);
+          return;
+        }
+      }
+      setFocusBuildingId(null);
+      setLayer(targetLayerId);
+    },
+    [data],
+  );
+
+  const anchorAt = useCallback(
+    (n, place) => {
+      setAnchor({ ...n });
+      setTracking(false);
+      setAlignment(null);
+      setLive(null);
+      showLayerOrSiteZoom(n.floor_id);
+      setSelected(null);
+      setQuery('');
+      setSearchOpen(false);
+      setNotice('');
+      setFrom(place || { nodeId: n.id, layer: n.floor_id, name: n.label || 'Scanned location' });
+    },
+    [showLayerOrSiteZoom],
+  );
 
   useEffect(() => {
-    if (!data || !loc) return;
-    const node = data.nodes.find((n) => n.id === loc);
+    if (!data || !loc || locAppliedRef.current === loc) return;
+    locAppliedRef.current = loc;
+    const node = data.nodes.find((n) => n.id === loc) || venue?.nodes.find((n) => n.id === loc);
     if (node) anchorAt(node);
-    else setNotice('This QR location is missing from this organization’s map.');
-  }, [loc, data, anchorAt]);
+    else {
+      setNotice('This QR location is missing from this venue’s map. Pick a start point manually.');
+      setSheetState((s) => (s === 'peek' ? 'default' : s));
+    }
+  }, [loc, data, venue, anchorAt]);
 
   const scan = useCallback(
     (value) => {
       setScanner(false);
-      const n = findNodeByQrInOrgData(data, value);
-      if (n) anchorAt(n);
-      else setNotice('This QR code does not identify a location on this map.');
+      const res = validateQrInput(value, data, slug, venue?.nodes || []);
+      if (res.ok && res.node) {
+        const matchedPlace = venue?.places.find((p) => p.nodeId === res.node.id) || {
+          id: res.node.id,
+          nodeId: res.node.id,
+          layer: res.node.floor_id,
+          name: res.node.label || 'Scanned location',
+          category: res.node.type || 'QR anchor',
+        };
+        anchorAt(res.node, matchedPlace);
+        setSelected(matchedPlace);
+        setSheetState((s) => (s === 'peek' ? 'default' : s));
+      } else {
+        setNotice(res.message || 'This QR code does not identify a location on this map.');
+        setSheetState((s) => (s === 'peek' ? 'default' : s));
+      }
     },
-    [data, anchorAt],
+    [data, slug, venue, anchorAt],
   );
 
+  const venueRef = useRef(null);
+  venueRef.current = venue;
+
   useEffect(() => {
-    if (!anchor || !venue) return;
+    const currentVenue = venueRef.current;
+    if (!anchor || !currentVenue) return;
     const t = new PositionTracker({
       constrainToGraph: true,
-      nodes: venue.nodes.filter((n) => n.floor_id === anchor.floor_id),
-      edges: venue.edges,
+      nodes: currentVenue.nodes.filter((n) => n.floor_id === anchor.floor_id),
+      edges: currentVenue.edges,
       pixelsPerMeter: measured ? anchorScale : 1,
       scaleMeasured: anchorHasMeasuredScale,
       enableTurnCorrection: turnCorrectionEnabled,
@@ -208,7 +313,15 @@ function VenueView({ slug }) {
       unsub();
       tracker.current = null;
     };
-  }, [anchor, venue, anchorScale, measured, anchorHasMeasuredScale, turnCorrectionEnabled]);
+  }, [anchor, anchorScale, measured, anchorHasMeasuredScale, turnCorrectionEnabled]);
+
+  useEffect(() => {
+    if (!anchor || !venue || !tracker.current) return;
+    tracker.current.updateGraph(
+      venue.nodes.filter((n) => n.floor_id === anchor.floor_id),
+      venue.edges,
+    );
+  }, [venue, anchor]);
 
   useEffect(() => {
     tracker.current?.setStepLength(stride);
@@ -346,8 +459,14 @@ function VenueView({ slug }) {
     setQuery('');
     setSearchOpen(false);
     setNotice('');
-    setLayer(p.layer);
-    if (open && p.feature?.kind === 'building') openBuilding(p.feature.building_id);
+    setSheetState((s) => (s === 'peek' ? 'default' : s));
+    if (open && p.feature?.kind === 'building') {
+      setLayer(p.layer);
+      setFocusBuildingId(p.feature.building_id);
+      setFocusNonce((n) => n + 1);
+      return;
+    }
+    showLayerOrSiteZoom(p.layer);
   }
 
   function pin(point) {
@@ -379,11 +498,12 @@ function VenueView({ slug }) {
       }
     } else {
       setTo(selected);
-      if (from) setLayer(from.layer);
+      if (from) showLayerOrSiteZoom(from.layer);
     }
     setSectionIndex(0);
     setSelected(null);
     setNotice('');
+    setSheetState((s) => (s === 'peek' ? 'default' : s));
   }
 
   const end = endpoint(to);
@@ -427,7 +547,7 @@ function VenueView({ slug }) {
       return;
     }
     t.startWalk(heading);
-    setLayer(anchor.floor_id);
+    showLayerOrSiteZoom(anchor.floor_id);
     setTracking(true);
     setNotice('');
   }
@@ -471,7 +591,10 @@ function VenueView({ slug }) {
           {error && (
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                setError('');
+                setReloadToken((n) => n + 1);
+              }}
               className="btn-primary min-h-[44px]"
             >
               Try again
@@ -506,13 +629,45 @@ function VenueView({ slug }) {
   const activeIsLift = route === liftRoute;
 
   const statusDotClass = !online ? 'bg-light-secondary' : cached ? 'bg-success' : 'bg-success';
-  const statusLabel = !online ? 'Offline' : cached ? 'Offline ready' : 'Live map';
+  const statusLabel = !online
+    ? 'Offline'
+    : cached
+      ? cacheInfo.refreshFailed
+        ? 'Cached (sync failed)'
+        : cacheInfo.refreshing
+          ? 'Cached (updating)'
+          : 'Cached'
+      : cacheInfo.updated
+        ? 'Updated'
+        : 'Map ready';
 
   const showResultsDropdown = searchOpen || Boolean(query.trim());
 
   const adjustStride = (delta) => {
-    setStride((prev) => Math.round(Math.max(0.25, Math.min(1.5, prev + delta)) * 100) / 100);
+    setStride((prev) =>
+      Math.round(Math.max(STRIDE_BOUNDS.min, Math.min(STRIDE_BOUNDS.max, prev + delta)) * 100) / 100,
+    );
   };
+
+  const hasFloorWifiSurvey = Boolean(
+    anchor && (data?.wifi_aps || []).some((ap) => ap.floor_id === anchor.floor_id),
+  );
+  const showWifiAssistControl = Boolean(wifiCapabilities.nativeBridge && hasFloorWifiSurvey);
+  const routeDiagnosis =
+    !route && from && to ? diagnoseRouteFailure(venue, from, to, { avoidStairs, avoidLift }) : null;
+  const receptionPlace =
+    venue?.places.find((p) => /reception|help\s*desk|info/i.test(p.name || '')) || null;
+  const trackingStatusLabel = !anchor
+    ? null
+    : !tracking
+      ? 'Anchored'
+      : live?.status === 'paused'
+        ? 'Paused'
+        : live?.status === 'missing'
+          ? 'No sensor'
+          : live?.needsQrRescan || live?.status === 'off-path'
+            ? 'Low confidence'
+            : 'Estimated';
 
   function renderPanelBody() {
     return (
@@ -638,6 +793,18 @@ function VenueView({ slug }) {
                   setAnchor(null);
                   setLive(null);
                   setTracking(false);
+                  if (pendingRefreshRef.current) {
+                    setData(pendingRefreshRef.current);
+                    pendingRefreshRef.current = null;
+                    setCached(false);
+                    setCacheInfo((prev) => ({
+                      ...prev,
+                      stale: false,
+                      refreshing: false,
+                      refreshFailed: false,
+                      updated: true,
+                    }));
+                  }
                 }}
                 className="shrink-0 min-h-[34px] px-3 rounded-lg bg-white border border-light-outline-variant text-xs font-semibold text-light-on-surface hover:bg-light-surface-container cursor-pointer"
               >
@@ -695,7 +862,7 @@ function VenueView({ slug }) {
                       </span>
                     )}
                     <span className="font-mono text-xs tabular-nums opacity-85">
-                      {liftMetres !== null ? `${liftMetres} m` : 'Mapped'}
+                      {liftMetres !== null ? `~${liftMetres} m est.` : 'Mapped'}
                     </span>
                   </div>
                 </button>
@@ -705,11 +872,10 @@ function VenueView({ slug }) {
                 <div className="flex items-center justify-between rounded-xl bg-light-secondary-container/70 border border-light-secondary/30 px-3 py-2 text-light-on-secondary-container">
                   <span className="flex items-center gap-1.5 font-label text-xs font-semibold">
                     <Route size={15} className="text-light-secondary" />
-                    Route distance
+                    Est. route distance
                   </span>
                   <span className="font-mono text-xs font-semibold tabular-nums">
-                    {estimateWalkMins(routeMetres) ? `${estimateWalkMins(routeMetres)} min · ` : ''}
-                    {routeMetres} m
+                    {estimateWalkMins(routeMetres) ? `~${estimateWalkMins(routeMetres)} min · ` : ''}~{routeMetres} m
                   </span>
                 </div>
               )
@@ -744,9 +910,60 @@ function VenueView({ slug }) {
             </div>
 
             {(!route && from && to) && (
-              <p role="status" className="text-xs text-light-secondary font-medium">
-                No connected walking route is mapped between these places.
-              </p>
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl bg-light-secondary-container/50 border border-light-secondary/35 p-2.5 flex flex-col gap-2"
+              >
+                <p className="text-xs text-light-on-secondary-container font-medium">
+                  {routeDiagnosis?.message || 'No connected walking route is mapped between these places.'}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFrom(null);
+                      setSearchOpen(true);
+                    }}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+                  >
+                    Choose another start
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScanner(true)}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-primary cursor-pointer"
+                  >
+                    Scan nearest QR
+                  </button>
+                  {(to?.layer && !to.layer.startsWith('grounds/')) ? (
+                    <button
+                      type="button"
+                      onClick={() => showLayerOrSiteZoom(to.layer)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+                    >
+                      View destination floor
+                    </button>
+                  ) : listedBuildings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openBuilding(listedBuildings[0].id)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+                    >
+                      View building
+                    </button>
+                  )}
+                  {receptionPlace && (
+                    <button
+                      type="button"
+                      onClick={() => choose(receptionPlace)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+                    >
+                      Ask reception
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
 
             {/* Multi-floor Route Step Pills */}
@@ -762,7 +979,7 @@ function VenueView({ slug }) {
                         aria-pressed={activeSeg}
                         onClick={() => {
                           setSectionIndex(i);
-                          setLayer(s.floorId);
+                          showLayerOrSiteZoom(s.floorId);
                         }}
                         className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                           activeSeg
@@ -771,7 +988,7 @@ function VenueView({ slug }) {
                         }`}
                       >
                         {i + 1}. {s.floorName}
-                        {s.metres > 0 ? ` · ${s.metres} m` : ''}
+                        {s.metres > 0 ? ` · ~${s.metres} m` : ''}
                       </button>
                     );
                   })}
@@ -782,9 +999,42 @@ function VenueView({ slug }) {
                     {c.fromFloorName} → {c.toFloorName}
                   </small>
                 ))}
+                {route.crossesFloors && tracking && (
+                  <small className="text-[11px] text-light-primary font-medium">
+                    Scan the QR marker at stairs or lift to re-anchor on the next floor.
+                  </small>
+                )}
+                {route.steps?.length > 1 && (
+                  <details className="rounded-lg bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 text-xs">
+                    <summary className="cursor-pointer font-semibold text-light-on-surface">
+                      Step-by-step directions ({route.steps.length})
+                    </summary>
+                    <ol className="mt-1.5 space-y-1 pl-4 list-decimal text-[11px] text-light-on-surface-variant">
+                      {route.steps.map((st, idx) => (
+                        <li key={idx}>{st.action}</li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
               </div>
             )}
           </section>
+        )}
+
+        {tracking && live?.floor_id && live.floor_id !== layer && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl bg-light-on-primary-container border border-light-primary/25 px-3 py-2 text-xs text-light-primary"
+          >
+            <span>Walking dot active on {layerName(live.floor_id)}.</span>
+            <button
+              type="button"
+              onClick={() => showLayerOrSiteZoom(live.floor_id)}
+              className="shrink-0 px-2.5 py-1 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+            >
+              Return
+            </button>
+          </div>
         )}
 
         {/* Expandable Live Walking Dot (Dead-Reckoning) Controls */}
@@ -796,7 +1046,7 @@ function VenueView({ slug }) {
             <summary className="flex items-center justify-between cursor-pointer list-none min-h-[34px]">
               <span className="flex items-center gap-1.5 font-label text-xs font-semibold text-light-on-surface">
                 <Footprints size={15} className="text-light-secondary" aria-hidden="true" />
-                Live Walking Dot · {stride.toFixed(2)} m stride
+                Live Walking Dot · {stride.toFixed(2)} m{trackingStatusLabel ? ` · ${trackingStatusLabel}` : ''}
               </span>
               <ChevronDown size={16} className="text-light-on-surface-variant" aria-hidden="true" />
             </summary>
@@ -1051,36 +1301,40 @@ function VenueView({ slug }) {
                 </details>
               )}
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-xs text-light-on-surface-variant">Wi-Fi assist</span>
-                <button
-                  type="button"
-                  aria-pressed={wifiAssist}
-                  onClick={async () => {
-                    if (wifiAssist) {
-                      setWifiAssist(false);
-                      setWifiStatusMsg('');
-                      return;
-                    }
-                    const perm = await requestWifiPermission();
-                    if (!perm.granted) {
-                      setWifiAssist(false);
-                      setWifiStatusMsg(perm.message);
-                      return;
-                    }
-                    setWifiAssist(true);
-                  }}
-                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                    wifiAssist
-                      ? 'bg-light-primary text-white border-light-primary'
-                      : 'bg-white text-light-on-surface border-light-outline-variant'
-                  }`}
-                >
-                  {wifiAssist ? 'Enabled' : 'Enable'}
-                </button>
-              </div>
-              {wifiStatusMsg && (
-                <p className="text-[11px] text-light-on-surface-variant">{wifiStatusMsg}</p>
+              {showWifiAssistControl && (
+                <>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-xs text-light-on-surface-variant">Wi-Fi assist</span>
+                    <button
+                      type="button"
+                      aria-pressed={wifiAssist}
+                      onClick={async () => {
+                        if (wifiAssist) {
+                          setWifiAssist(false);
+                          setWifiStatusMsg('');
+                          return;
+                        }
+                        const perm = await requestWifiPermission();
+                        if (!perm.granted) {
+                          setWifiAssist(false);
+                          setWifiStatusMsg(perm.message);
+                          return;
+                        }
+                        setWifiAssist(true);
+                      }}
+                      className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        wifiAssist
+                          ? 'bg-light-primary text-white border-light-primary'
+                          : 'bg-white text-light-on-surface border-light-outline-variant'
+                      }`}
+                    >
+                      {wifiAssist ? 'Enabled' : 'Enable'}
+                    </button>
+                  </div>
+                  {wifiStatusMsg && (
+                    <p className="text-[11px] text-light-on-surface-variant">{wifiStatusMsg}</p>
+                  )}
+                </>
               )}
 
               <div className="flex items-center justify-between pt-1">
@@ -1147,16 +1401,23 @@ function VenueView({ slug }) {
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
+                disabled={!anchor && !live}
                 onClick={() => {
+                  if (!anchor && !live) return;
                   setDebugCopied(false);
+                  const posX = live?.x ?? anchor?.x;
+                  const posY = live?.y ?? anchor?.y;
+                  if (!Number.isFinite(posX) || !Number.isFinite(posY)) return;
                   setDebugCheckpoints((prev) => [
                     ...prev,
                     {
                       checkpoint: prev.length + 1,
                       timestamp: new Date().toISOString(),
-                      floorId: layer,
-                      x: Number((live?.x ?? anchor?.x ?? 0).toFixed(1)),
-                      y: Number((live?.y ?? anchor?.y ?? 0).toFixed(1)),
+                      anchorFloorId: anchor?.floor_id || null,
+                      trackedFloorId: live?.floor_id || anchor?.floor_id || null,
+                      viewedFloorId: layer,
+                      x: Number(posX.toFixed(1)),
+                      y: Number(posY.toFixed(1)),
                       stepCount: live?.stepCount ?? 0,
                       walkedMetres: Number((live?.walkedMetres ?? 0).toFixed(2)),
                       walkedSinceAnchorMetres: Number((live?.walkedSinceAnchorMetres ?? 0).toFixed(2)),
@@ -1168,7 +1429,7 @@ function VenueView({ slug }) {
                     },
                   ]);
                 }}
-                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-light-primary text-white text-[11px] font-semibold disabled:opacity-45 cursor-pointer"
               >
                 Mark checkpoint
               </button>
@@ -1272,7 +1533,16 @@ function VenueView({ slug }) {
                     <button
                       key={b.id}
                       type="button"
-                      onClick={() => openBuilding(b.id)}
+                      onClick={() => {
+                        const bPlace =
+                          !floor && compound
+                            ? venue?.places.find(
+                                (p) => p.feature?.kind === 'building' && p.feature.building_id === b.id,
+                              )
+                            : null;
+                        if (bPlace) choose(bPlace);
+                        else openBuilding(b.id);
+                      }}
                       className="flex items-center justify-between p-2.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary text-left transition-colors cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
@@ -1328,6 +1598,23 @@ function VenueView({ slug }) {
       );
     }
     if (compound) {
+      const outdoorSeg = route?.floorSegments?.find((s) => s.floorId === outdoorLayer(compound.id));
+      const indoorRoutes = projectGroundFloorRouteToSite(route, compound.id, data);
+      const rawOrigin = live || (from ? endpoint(from) : null);
+      const originPt =
+        rawOrigin && (live?.floor_id === layer || from?.layer === layer)
+          ? rawOrigin
+          : rawOrigin
+            ? projectFloorPointToSite(live?.floor_id || from?.layer, rawOrigin, compound.id, data)
+            : null;
+      const rawDest = selected ? endpoint(selected) : end;
+      const destLayer = selected ? selected.layer : end?.floor_id;
+      const destPt =
+        rawDest && destLayer === layer
+          ? rawDest
+          : rawDest
+            ? projectFloorPointToSite(destLayer, rawDest, compound.id, data)
+            : null;
       return (
         <CompoundMap
           key={compound.id}
@@ -1335,12 +1622,27 @@ function VenueView({ slug }) {
           features={features.filter((f) => f.compound_id === compound.id)}
           bundle={data}
           selected={selected?.id}
-          route={segment?.nodes}
-          origin={live?.floor_id === layer ? live : from?.layer === layer ? endpoint(from) : null}
-          destination={selected?.layer === layer ? endpoint(selected) : end?.floor_id === layer ? end : null}
-          onSelect={(f, point) =>
-            isWalkway(f.kind) ? pin(point) : choose(venue.places.find((p) => p.id === f.id))
-          }
+          route={outdoorSeg?.nodes || segment?.nodes}
+          indoorRoutes={indoorRoutes}
+          origin={originPt}
+          destination={destPt}
+          focusBuildingId={focusBuildingId}
+          focusNonce={focusNonce}
+          onClearFocus={() => setFocusBuildingId(null)}
+          onSelectRoom={(r) => {
+            const roomPlace = venue?.places.find((pl) => pl.id === r.id);
+            if (roomPlace) {
+              setSelected(roomPlace);
+              setSheetState((s) => (s === 'peek' ? 'default' : s));
+            }
+          }}
+          onSelect={(f, point) => {
+            if (isWalkway(f.kind)) {
+              pin(point);
+            } else {
+              choose(venue.places.find((p) => p.id === f.id));
+            }
+          }}
           onBackground={pin}
         />
       );
@@ -1718,42 +2020,18 @@ function VenueView({ slug }) {
               })}
             </div>
 
-            {/* Site / Building Toggle & Offline Ready Badge */}
+            {/* Focused Building Badge & Status Pill */}
             <div className="flex items-center justify-between gap-2 pointer-events-auto">
-              <div className="inline-flex p-0.5 rounded-full bg-white border border-light-outline-variant shadow-sm" role="group" aria-label="Map view mode">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (compounds.length > 0) {
-                      setLayer(outdoorLayer((compound || compounds[0]).id));
-                      setSelected(null);
-                    }
-                  }}
-                  className={`px-3.5 min-h-[30px] rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer ${
-                    !floor
-                      ? 'bg-light-primary text-white'
-                      : 'text-light-on-surface-variant'
-                  }`}
-                >
-                  Site
-                </button>
-                <button
-                  type="button"
-                  disabled={!listedBuildings.length}
-                  onClick={() => {
-                    const targetBldg = building || listedBuildings[0];
-                    if (targetBldg) openBuilding(targetBldg.id);
-                    setSelected(null);
-                  }}
-                  className={`px-3.5 min-h-[30px] rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-45 ${
-                    floor
-                      ? 'bg-light-primary text-white'
-                      : 'text-light-on-surface-variant'
-                  }`}
-                >
-                  Building
-                </button>
-              </div>
+              {(focusBuildingId || building) ? (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-light-outline-variant shadow-sm text-xs font-semibold text-light-on-surface">
+                  <Building2 size={13} className="text-light-primary shrink-0" />
+                  <span className="truncate max-w-[160px]">
+                    {building?.name || data?.buildings?.find((b) => b.id === focusBuildingId)?.name}
+                  </span>
+                </div>
+              ) : (
+                <span />
+              )}
 
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-light-outline-variant shadow-sm">
                 <span className={`w-2 h-2 rounded-full ${statusDotClass}`} aria-hidden="true" />
@@ -1777,7 +2055,7 @@ function VenueView({ slug }) {
                       type="button"
                       title={f.name}
                       onClick={() => {
-                        setLayer(f.id);
+                        showLayerOrSiteZoom(f.id);
                         setSelected(null);
                       }}
                       className={`w-9 h-9 rounded-full font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${

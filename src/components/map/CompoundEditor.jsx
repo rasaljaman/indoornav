@@ -8,13 +8,15 @@ import {
   MapPin,
   Pencil,
   Plus,
+  QrCode,
   Redo2,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import CompoundMap from './CompoundMap';
-import { snapToWalkway, featureTypes, isWalkway } from '../../lib/compound';
+import { snapToWalkway, featureTypes, isWalkway, outsideId } from '../../lib/compound';
 import { DEFAULT_PREVIEW_LABEL_CATEGORIES } from '../../lib/buildingFootprint';
 import { CATEGORY_LABELS } from '../../lib/theme';
 import { supabase } from '../../lib/supabase';
@@ -270,6 +272,24 @@ export default function CompoundEditor({
   const buildingNodes = bundle.nodes.filter((n) =>
     bundle.floors.some((f) => f.id === n.floor_id && f.building_id === edit?.building_id),
   );
+  const [showFocusQr, setShowFocusQr] = useState(false);
+  const [qrCopied, setQrCopied] = useState(false);
+
+  useEffect(() => {
+    setShowFocusQr(false);
+    setQrCopied(false);
+  }, [selected]);
+
+  const focusAccessPt = focus
+    ? focus.access_point || (featureTypes[focus.kind]?.shape === 'point' && focus.points?.[0])
+    : null;
+  const focusQrNodeId = focus && focusAccessPt ? outsideId(compound.id, focusAccessPt) : null;
+  const orgSlug = bundle?.org?.slug || '';
+  const focusQrUrl =
+    focusQrNodeId && orgSlug && typeof window !== 'undefined'
+      ? `${window.location.origin}/${encodeURIComponent(orgSlug)}?loc=${encodeURIComponent(focusQrNodeId)}`
+      : '';
+
   const entrances = buildingNodes.filter((n) => n.type === 'entrance');
   const otherBuildingNodes = buildingNodes.filter((n) => n.type !== 'entrance');
 
@@ -318,6 +338,15 @@ export default function CompoundEditor({
                   >
                     <Pencil size={13} /> Edit
                   </button>
+                  {focusQrUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFocusQr((v) => !v)}
+                      className="inline-flex items-center justify-center gap-1 min-h-[36px] px-3 rounded-lg bg-white border border-light-outline-variant text-xs font-semibold text-light-primary cursor-pointer"
+                    >
+                      <QrCode size={13} /> QR Code
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busy}
@@ -327,6 +356,39 @@ export default function CompoundEditor({
                     <Trash2 size={13} /> Remove
                   </button>
                 </div>
+                {showFocusQr && focusQrUrl && (
+                  <div className="mt-1 pt-2 border-t border-light-outline-variant flex flex-col items-center gap-2">
+                    <div className="p-2 rounded-xl bg-white border border-light-outline-variant">
+                      <QRCodeSVG value={focusQrUrl} size={132} />
+                    </div>
+                    <p className="text-[11px] text-light-on-surface-variant text-center">
+                      Print and place this QR at <strong>{focus.name}</strong> so visitors can scan outdoors.
+                    </p>
+                    <div className="flex gap-2 w-full">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(focusQrUrl);
+                            setQrCopied(true);
+                          } catch {
+                            setMessage(focusQrUrl);
+                          }
+                        }}
+                        className="flex-1 min-h-[32px] px-2.5 rounded-lg bg-white border border-light-outline-variant text-[11px] font-semibold text-light-on-surface cursor-pointer"
+                      >
+                        {qrCopied ? 'Copied link' : 'Copy QR link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="min-h-[32px] px-3 rounded-lg bg-light-primary text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Print
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -368,6 +430,23 @@ export default function CompoundEditor({
                 </p>
               )}
             </div>
+
+            <details className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-2.5 text-xs">
+              <summary className="cursor-pointer font-semibold text-light-on-surface">
+                How to connect Gate → Building → Room
+              </summary>
+              <ol className="mt-2 space-y-1.5 pl-4 list-decimal text-[11px] text-light-on-surface-variant leading-relaxed">
+                <li>
+                  <strong>Inside Building:</strong> Open the building’s Ground floor, place an <em>Entrance</em> waypoint, connect it to indoor corridors &amp; room doors, and Save.
+                </li>
+                <li>
+                  <strong>On Site Map:</strong> Draw a <em>Footpath</em> from the Gate up to the building.
+                </li>
+                <li>
+                  <strong>Link Entrance:</strong> Draw a <em>Building entrance</em> on the site map, choose the <em>Building</em> &amp; <em>Indoor entrance</em>, tap the <em>Footpath</em> to connect, and Save.
+                </li>
+              </ol>
+            </details>
           </>
         ) : (
           <fieldset disabled={busy} className="flex flex-col gap-2.5 border-0 p-0 m-0">

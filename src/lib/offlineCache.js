@@ -10,8 +10,10 @@
  */
 
 const DB_NAME = 'IndoorNavDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'org_cache';
+export const CACHE_SCHEMA_VERSION = 2;
+export const CACHE_STALE_MS = 1000 * 60 * 15;
 
 /**
  * Opens or upgrades the IndexedDB database
@@ -48,7 +50,18 @@ export async function getCachedOrg(orgSlug) {
       const req = store.get(orgSlug);
       tx.oncomplete = () => db.close();
 
-      req.onsuccess = () => resolve(req.result || null);
+      req.onsuccess = () => {
+        const rec = req.result || null;
+        if (
+          !rec ||
+          rec.schemaVersion !== CACHE_SCHEMA_VERSION ||
+          rec.orgSlug !== orgSlug ||
+          rec.data?.org?.slug !== orgSlug
+        ) {
+          return resolve(null);
+        }
+        resolve(rec);
+      };
       req.onerror = () => reject(req.error);
     });
   } catch (err) {
@@ -86,6 +99,7 @@ export async function saveCachedOrg(orgSlug, dataBundle) {
       const record = {
         orgSlug,
         orgId: dataBundle.org?.id,
+        schemaVersion: CACHE_SCHEMA_VERSION,
         timestamp: Date.now(),
         data: dataBundle
       };
@@ -146,25 +160,46 @@ export async function fetchAllOrgDataFromSupabase(orgSlug, supabase) {
   return { org, compounds, features, buildings, floors, rooms, walls, doors, nodes, edges, qrPoints, floorConnectors };
 }
 
-// Refresh the full map online. A failed or offline load uses the last complete bundle.
+// Refresh the map online. When a valid cache exists, render it promptly and refresh safely in the background.
 export async function loadOrgDataOfflineFirst(
   orgSlug,
-  supabase
+  supabase,
+  { onRefresh, onRefreshError } = {},
 ) {
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
   const cached = await getCachedOrg(orgSlug);
-  if (isOnline && supabase) {
-    try {
-      const data = await fetchAllOrgDataFromSupabase(orgSlug, supabase);
-      await saveCachedOrg(orgSlug, data);
-      return { data, fromCache: false };
-    } catch (err) {
-      if (!cached?.data) throw err;
+  if (cached?.data) {
+    const stale = !cached.timestamp || Date.now() - cached.timestamp > CACHE_STALE_MS;
+    if (isOnline && supabase) {
+      void fetchAllOrgDataFromSupabase(orgSlug, supabase)
+        .then(async (fresh) => {
+          await saveCachedOrg(orgSlug, fresh);
+          onRefresh?.({
+            data: fresh,
+            fromCache: false,
+            cachedAt: Date.now(),
+            stale: false,
+          });
+        })
+        .catch((err) => {
+          onRefreshError?.(err);
+        });
     }
+    return {
+      data: cached.data,
+      fromCache: true,
+      cachedAt: cached.timestamp || null,
+      stale,
+    };
   }
-  if (cached?.data) return { data: cached.data, fromCache: true };
-  return { data: null, fromCache: false, error: 'NO_OFFLINE_CACHE' };
+
+  if (isOnline && supabase) {
+    const data = await fetchAllOrgDataFromSupabase(orgSlug, supabase);
+    await saveCachedOrg(orgSlug, data);
+    return { data, fromCache: false, cachedAt: Date.now(), stale: false };
+  }
+  return { data: null, fromCache: false, cachedAt: null, stale: false, error: 'NO_OFFLINE_CACHE' };
 }
 /**
  * Finds a node by ID in the cached organization dataset
@@ -184,6 +219,51 @@ export function findNodeInOrgData(orgData, nodeId) {
 /**
  * Finds a node by QR code value or URL in the cached organization dataset
  */
+export function validateQrInput(qrString, orgData, currentOrgSlug = '', extraNodes = []) {
+  const raw = typeof qrString === 'string' ? qrString.trim() : '';
+  if (!raw) {
+    return { ok: false, reason: 'malformed', message: 'QR code is empty or unreadable.' };
+  }
+
+  try {
+    const url = new URL(raw);
+    const segments = url.pathname.split('/').filter(Boolean);
+    const slugFromUrl = segments[0] === 'v' ? segments[1] : segments[0];
+    const loc = url.searchParams.get('loc');
+    if (slugFromUrl && currentOrgSlug && slugFromUrl !== currentOrgSlug) {
+      return {
+        ok: false,
+        reason: 'wrong-venue',
+        targetSlug: slugFromUrl,
+        loc,
+        message: `This QR code belongs to "${slugFromUrl}", not "${currentOrgSlug}".`,
+      };
+    }
+    if (loc) {
+      const node = findNodeInOrgData(orgData, loc) || extraNodes.find((n) => n.id === loc) || null;
+      if (node) return { ok: true, node };
+      return {
+        ok: false,
+        reason: 'missing-node',
+        message: 'This QR location is missing from this venue’s map. Pick a start point manually.',
+      };
+    }
+  } catch {
+    // Non-URL QR string
+  }
+
+  const exactNode = findNodeByQrInOrgData(orgData, raw);
+  if (exactNode) {
+    return { ok: true, node: exactNode };
+  }
+
+  return {
+    ok: false,
+    reason: 'unknown-qr',
+    message: 'This QR code does not identify a location on this map. Pick a start point manually.',
+  };
+}
+
 export function findNodeByQrInOrgData(orgData, qrString) {
   if (!orgData || !orgData.qrPoints || !qrString) return null;
 

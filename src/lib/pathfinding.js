@@ -234,7 +234,7 @@ export function findMultiFloorPath({
     currentSegment.nodeIds.push(node.id);
     currentSegment.nodes.push(node);
 
-    // Regular navigation step
+    // Regular navigation step with landmark & turn guidance
     if (idx === 0) {
       steps.push({
         type: 'start',
@@ -245,17 +245,42 @@ export function findMultiFloorPath({
     } else if (idx === pathNodes.length - 1) {
       steps.push({
         type: 'destination',
-        action: `Arrive at destination (${floorInfo.name})`,
+        action: `Arrive at ${node.label || 'destination'} (${floorInfo.name})`,
         floorId: node.floor_id,
         nodeId: node.id
       });
     } else if (node.type === 'stairs' || node.type === 'lift' || node.type === 'elevator' || node.type === 'ramp') {
       steps.push({
         type: 'connector_node',
-        action: `Reach ${node.type} access point (${floorInfo.name})`,
+        action: `Reach ${node.label || node.type} access point (${floorInfo.name})`,
         floorId: node.floor_id,
         nodeId: node.id
       });
+    } else if (idx > 0 && idx < pathNodes.length - 1) {
+      const nextNode = pathNodes[idx + 1];
+      if (prevNode && nextNode && prevNode.floor_id === node.floor_id && nextNode.floor_id === node.floor_id) {
+        const ax = node.x - prevNode.x;
+        const ay = node.y - prevNode.y;
+        const bx = nextNode.x - node.x;
+        const by = nextNode.y - node.y;
+        const magA = Math.hypot(ax, ay);
+        const magB = Math.hypot(bx, by);
+        if (magA > 1 && magB > 1) {
+          const cross = (ax * by - ay * bx) / (magA * magB);
+          const dot = (ax * bx + ay * by) / (magA * magB);
+          const angleDeg = (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+          if (angleDeg >= 30) {
+            const dir = cross > 0 ? 'right' : 'left';
+            const landmark = node.label ? ` at ${node.label}` : '';
+            steps.push({
+              type: 'turn',
+              action: `Turn ${dir}${landmark} (${floorInfo.name})`,
+              floorId: node.floor_id,
+              nodeId: node.id
+            });
+          }
+        }
+      }
     }
 
     prevNode = node;

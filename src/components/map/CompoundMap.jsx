@@ -55,6 +55,7 @@ export default function CompoundMap({
   draftKind,
   onVertex,
   route = [],
+  indoorRoutes = [],
   origin,
   destination,
   showNames = true,
@@ -62,6 +63,10 @@ export default function CompoundMap({
   bundle = null,
   previewLabelCategories = null,
   backgroundOverlay = null,
+  focusBuildingId = null,
+  focusNonce = 0,
+  onClearFocus = null,
+  onSelectRoom = null,
 }) {
   const ref = useRef(null);
   const gesture = useRef(null);
@@ -83,6 +88,62 @@ export default function CompoundMap({
   );
   const w = compound.width_m,
     h = compound.height_m;
+  const zoomStateRef = useRef({ zoom: 1, pan: [0, 0] });
+  zoomStateRef.current = { zoom, pan };
+
+  useEffect(() => {
+    const svg = ref.current;
+    if (!svg) return undefined;
+    const handleWheel = (e) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const { zoom: currZoom, pan: currPan } = zoomStateRef.current;
+      const sensitivity = e.ctrlKey ? 0.012 : 0.0025;
+      const factor = Math.exp(-e.deltaY * sensitivity);
+      const nextZoom = Math.max(1, Math.min(12, currZoom * factor));
+      if (Math.abs(nextZoom - currZoom) < 1e-4) return;
+
+      const ctm = svg.getScreenCTM();
+      if (ctm) {
+        const worldPt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+        const nextWidth = w / nextZoom;
+        const nextHeight = h / nextZoom;
+        const relX = (e.clientX - rect.left) / rect.width;
+        const relY = (e.clientY - rect.top) / rect.height;
+        const nextViewX = worldPt.x - relX * nextWidth;
+        const nextViewY = worldPt.y - relY * nextHeight;
+        const nextPanX = nextZoom <= 1.01 ? 0 : Math.max(-w / 2, Math.min(w / 2, nextViewX - (w - nextWidth) / 2));
+        const nextPanY = nextZoom <= 1.01 ? 0 : Math.max(-h / 2, Math.min(h / 2, nextViewY - (h - nextHeight) / 2));
+        setPan([nextPanX, nextPanY]);
+      } else if (nextZoom <= 1.01) {
+        setPan([0, 0]);
+      }
+      setZoom(nextZoom);
+      if (nextZoom < 1.5) onClearFocus?.();
+    };
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, [w, h, onClearFocus]);
+
+  useEffect(() => {
+    if (!focusBuildingId) return;
+    const bldg = features.find((f) => f.kind === 'building' && f.building_id === focusBuildingId && f.points?.length);
+    if (!bldg) return;
+    const xs = bldg.points.map((p) => p[0]);
+    const ys = bldg.points.map((p) => p[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const bw = Math.max(8, maxX - minX);
+    const bh = Math.max(8, maxY - minY);
+    const targetZoom = Math.max(2.4, Math.min(8, Math.min(w / (bw * 1.45), h / (bh * 1.45))));
+    setZoom(targetZoom);
+    setPan([(minX + maxX) / 2 - w / 2, (minY + maxY) / 2 - h / 2]);
+  }, [focusBuildingId, focusNonce, features, w, h]);
+
+  const isZoomedIn = zoom >= 2.0;
   const unit = Math.max(w / size.width, h / size.height) / zoom;
   const width = w / zoom,
     height = h / zoom;
@@ -108,6 +169,7 @@ export default function CompoundMap({
       point: position(event),
       pan,
       vertex: vertex === undefined ? null : Number(vertex),
+      roomId: event.target.closest('[data-room]')?.dataset.room || null,
       id: event.target.closest('[data-feature]')?.dataset.feature,
       moved: false,
     };
@@ -168,7 +230,9 @@ export default function CompoundMap({
     if (g.vertex !== null && onVertex) return onVertex(g.vertex, p, unit * 12);
     if (g.moved) return;
     if (onPoint) onPoint(p, unit * 12);
-    else if (g.id)
+    else if (g.roomId && isZoomedIn && onSelectRoom) {
+      onSelectRoom({ id: g.roomId });
+    } else if (g.id)
       onSelect?.(
         features.find((f) => f.id === g.id),
         p,
@@ -257,15 +321,32 @@ export default function CompoundMap({
                 if (!preview) return null;
                 const shownRoomCats = new Set();
                 return (
-                  <g pointerEvents="none">
+                  <g pointerEvents={isZoomedIn && onSelectRoom ? 'auto' : 'none'}>
                     {preview.rooms.map((r) => (
                       <polygon
                         key={`pv-r-${r.id}`}
+                        data-room={r.id}
                         points={r.points.join(' ')}
                         fill={r.color || '#F9F9F6'}
-                        stroke="#76786B"
-                        strokeWidth={unit * 0.6}
-                        opacity={0.45}
+                        stroke={isZoomedIn ? '#52652A' : '#76786B'}
+                        strokeWidth={unit * (isZoomedIn ? 1.0 : 0.6)}
+                        opacity={isZoomedIn ? 0.92 : 0.45}
+                        style={isZoomedIn && onSelectRoom ? { cursor: 'pointer' } : undefined}
+                      />
+                    ))}
+                    {isZoomedIn && preview.edges?.map((ed) => (
+                      <line
+                        key={`pv-e-${ed.id}`}
+                        x1={ed.x1}
+                        y1={ed.y1}
+                        x2={ed.x2}
+                        y2={ed.y2}
+                        stroke="#52652A"
+                        strokeWidth={Math.max(0.35, unit * 2.2)}
+                        strokeDasharray={`${unit * 4} ${unit * 3}`}
+                        strokeLinecap="round"
+                        opacity={0.85}
+                        pointerEvents="none"
                       />
                     ))}
                     {preview.walls.map((wl) => (
@@ -276,42 +357,57 @@ export default function CompoundMap({
                         x2={wl.x2}
                         y2={wl.y2}
                         stroke="#1A1C1B"
-                        strokeWidth={Math.max(wl.thickness, unit * 1.4)}
+                        strokeWidth={Math.max(wl.thickness, unit * (isZoomedIn ? 2.0 : 1.4))}
                         strokeLinecap="round"
-                        opacity={0.55}
+                        opacity={isZoomedIn ? 0.9 : 0.55}
+                        pointerEvents="none"
+                      />
+                    ))}
+                    {isZoomedIn && preview.nodes.map((n) => (
+                      <circle
+                        key={`pv-nd-${n.id}`}
+                        cx={n.x}
+                        cy={n.y}
+                        r={unit * 3.5}
+                        fill={n.category === 'entrance' ? '#D1603D' : '#33450D'}
+                        stroke="#FFFFFF"
+                        strokeWidth={unit * 1.2}
+                        pointerEvents="none"
                       />
                     ))}
                     {showNames && preview.rooms.map((r) => {
-                      if (!r.name || !activeLabelSet.has(r.category)) return null;
+                      if (!r.name || (!isZoomedIn && !activeLabelSet.has(r.category))) return null;
                       shownRoomCats.add(r.category);
                       return (
                         <text
                           key={`pv-rl-${r.id}`}
                           x={r.center[0]}
                           y={r.center[1]}
-                          fontSize={9.5 * unit}
+                          fontSize={unit * (isZoomedIn ? 10.5 : 9.5)}
                           textAnchor="middle"
                           className="atlas-label"
                           strokeWidth={2.4 * unit}
-                          opacity={0.9}
+                          opacity={isZoomedIn ? 1 : 0.9}
+                          pointerEvents="none"
                         >
                           {r.name}
                         </text>
                       );
                     })}
                     {showNames && preview.nodes.map((n) => {
-                      if (!n.label || !activeLabelSet.has(n.category)) return null;
-                      if (shownRoomCats.has(n.category)) return null;
+                      if (!n.label || (!isZoomedIn && !activeLabelSet.has(n.category))) return null;
+                      if (!isZoomedIn && shownRoomCats.has(n.category)) return null;
                       return (
                         <text
                           key={`pv-nl-${n.id}`}
                           x={n.x}
                           y={n.y}
-                          fontSize={9.5 * unit}
+                          fontSize={unit * (isZoomedIn ? 10 : 9.5)}
                           textAnchor="middle"
                           className="atlas-label"
                           strokeWidth={2.4 * unit}
-                          opacity={0.9}
+                          opacity={isZoomedIn ? 1 : 0.9}
+                          pointerEvents="none"
                         >
                           {n.label}
                         </text>
@@ -386,6 +482,25 @@ export default function CompoundMap({
             pointerEvents="none"
           />
         )}
+        {indoorRoutes.map((pts, idx) => {
+          if (!pts?.length) return null;
+          const bridged =
+            route?.length >= 1 && idx === 0
+              ? [[route[route.length - 1].x, route[route.length - 1].y], ...pts]
+              : pts;
+          return (
+            <polyline
+              key={`indoor-route-${idx}`}
+              points={bridged.join(' ')}
+              fill="none"
+              stroke="#D1603D"
+              strokeWidth={4.5 * unit}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          );
+        })}
         {[origin, destination].map(
           (n, i) =>
             n && (
@@ -432,7 +547,17 @@ export default function CompoundMap({
         <button aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
           <Plus size={18} />
         </button>
-        <button aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
+        <button
+          aria-label="Zoom out"
+          onClick={() =>
+            setZoom((z) => {
+              const next = Math.max(1, z / 1.5);
+              if (next <= 1.01) setPan([0, 0]);
+              if (next < 1.5) onClearFocus?.();
+              return next;
+            })
+          }
+        >
           <Minus size={18} />
         </button>
         <button
@@ -440,6 +565,7 @@ export default function CompoundMap({
           onClick={() => {
             setZoom(1);
             setPan([0, 0]);
+            onClearFocus?.();
           }}
         >
           <Maximize size={16} />
